@@ -391,6 +391,7 @@ test("actual panel plus durable cleanup rejects a post-acknowledgment revocation
     const panel = {
       Date: class extends Date { static now() { return h.clock.now; } },
       selectedRoles: selected, confirmationSelectionRef: { current: null }, confirmationReviewedAtRef: { current: null },
+      statusFilter: "all", reviewHasChanged: false,
       confirmationOpen: false, withdrawalInFlightRef: { current: false }, busyRef: { current: false },
       crypto: { randomUUID: () => `review-token-${++requestCount}` },
       setTimeout: callback => { h.clock.now += 300; callback(); },
@@ -401,7 +402,7 @@ test("actual panel plus durable cleanup rejects a post-acknowledgment revocation
       setRoles: updater => { panel.visibleRoles = updater(panel.visibleRoles); },
       setSelectedIds: updater => { panel.selectedIds = typeof updater === "function" ? updater(panel.selectedIds) : updater; },
       rankSubmittedRoles: roles => roles,
-      getActiveTab: async () => tab,
+      openSubmissionsForReview: async () => tab,
       reloadArchive: async () => {
         panel.visibleRoles = (await worker.CareerPeelerJobStore.get(keys.archive))[keys.archive].latestScan.roles;
       },
@@ -460,5 +461,24 @@ test("actual panel plus durable cleanup rejects a post-acknowledgment revocation
     assert.equal(saved[keys.journal].records[otherJobId], undefined, "no second Proceed intent was created");
     assert.deepEqual(plain(saved[keys.archive].latestScan.roles.map(item => item.jobId)), [jobId, otherJobId]);
     assert.deepEqual(plain(saved[keys.ranking].reservations.map(item => item.jobId)), [jobId, otherJobId]);
+  } finally { h.close(); }
+});
+
+test("withdrawal of one location preserves its sibling’s ranking and unresolved capacity reservation", async () => {
+  const h = harness(), selected = jobId + "-0836", sibling = jobId + "-0157";
+  try {
+    const worker = h.context();
+    await seed(worker, [selected, sibling]);
+    const op = operation({ jobId: selected });
+    await resolveInactive(worker, h, op, []);
+    const result = await worker.commitAppleWithdrawalCleanup({ ...op, livePage: inventory([]).passes[1].pages[0] });
+    assert.equal(result.cleanupConfirmed, true);
+    const saved = (await worker.CareerPeelerJobStore.get(keys.ranking))[keys.ranking];
+    assert.equal(saved.jobs[selected].queueStatus, "withdrawn");
+    assert.equal(saved.jobs[sibling].queueStatus, "submitted");
+    assert.deepEqual(plain(saved.reservations.map(row => row.jobId)), [sibling]);
+    const capacity = require("../lib/jobRanking.js").applicationCapacity(
+      { complete: true, inventoryState: "confirmed_empty", roles: [] }, [], saved.reservations, saved.withdrawnIds);
+    assert.equal(capacity.remaining, 49);
   } finally { h.close(); }
 });

@@ -127,7 +127,7 @@ function storageHarness(seed = {}, { abortMigration = false } = {}) {
     vm.runInNewContext(source, sandbox, { filename: "lib/appleJobStore.js" });
     return sandbox.CareerPeelerJobStore;
   }
-  return { context, data, removed, logs, localListeners,
+  return { context, data, removed, logs, localListeners, indexedDB,
     failCleanupOnce() { cleanupFailures = 1; },
     close() { for (const database of databases) database.close(); } };
 }
@@ -273,5 +273,53 @@ test("collection removal leaves unrelated job collections and local profile sett
     assert.equal(values.appleCareersUserProfile.workAuthorized, "no");
     await assert.rejects(store.getRecords(rankingKey, ["one"]), /direct record reads/);
     await assert.rejects(store.patch(rankingKey, {}, { unknown: [] }), /Unknown/);
+  } finally { h.close(); }
+});
+
+test("ranking migration uses each saved full posting ID and preserves the source of conflicting rows", async () => {
+  const saved = { jobId: "200000011-0836", queueStatus: "queued", score: 91 };
+  const sibling = { jobId: "200000011-0157", queueStatus: "available", score: 40 };
+  const collision = { jobId: "200000012-0836", queueStatus: "applying", score: 90 };
+  const priorFailure = { jobId: saved.jobId, status: "needs_review", reason: "Fixture" };
+  const h = storageHarness({ [rankingKey]: { jobs: { "200000011": saved, [sibling.jobId]: sibling,
+    "200000012": collision, [collision.jobId]: { ...collision, queueStatus: "available" },
+    "200000013": { jobId: "200000013", queueStatus: "uncertain" } },
+    searches: {}, applicationFailures: { "200000011": priorFailure }, reservations: [{ jobId: collision.jobId }] } });
+  try {
+    const store = h.context();
+    const state = (await store.get(rankingKey))[rankingKey];
+    assert.deepEqual(plain(state.jobs[saved.jobId]), saved);
+    assert.deepEqual(plain(state.jobs[sibling.jobId]), sibling);
+    assert.equal(state.jobs["200000011"], undefined);
+    assert.equal(state.jobs["200000013"].queueStatus, "uncertain");
+    assert.equal(state.jobs[collision.jobId].queueStatus, "uncertain");
+    assert.deepEqual(plain(state.applicationFailures[saved.jobId]), priorFailure);
+    assert.deepEqual(plain((await h.context().get(rankingKey))[rankingKey]), plain(state));
+  } finally { h.close(); }
+});
+
+test("an installed version-one database upgrades queued postings before either new panel reads them", async () => {
+  const h = storageHarness();
+  try {
+    const job = { jobId: "200000011-0836", queueStatus: "queued", score: 91 };
+    await new Promise((resolve, reject) => {
+      const request = h.indexedDB.open("CareerPeelerJobs", 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        const metadata = db.createObjectStore("metadata", { keyPath: "key" });
+        const records = db.createObjectStore("records", { keyPath: ["bucket", "id"] });
+        records.createIndex("bucket", "bucket");
+        metadata.put({ key: "migration:chrome-local-v1", value: { completedAt: 1, importedKeys: [] } });
+        metadata.put({ key: rankingKey, value: { reservations: [{ jobId: job.jobId }] } });
+        records.put({ bucket: "rankedJobs", id: "200000011", value: job });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    const reads = await Promise.all([h.context().get(rankingKey), h.context().get(rankingKey)]);
+    for (const data of reads) {
+      assert.deepEqual(plain(data[rankingKey].jobs), { [job.jobId]: job });
+      assert.deepEqual(plain(data[rankingKey].reservations), [{ jobId: job.jobId }]);
+    }
   } finally { h.close(); }
 });

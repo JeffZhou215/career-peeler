@@ -56,7 +56,7 @@ async function fixture(options = {}) {
     expectedJobId: jobId, action: 'submit' }, { tab: tabs[0] });
   tabs[0].url = 'https://jobs.apple.com/app/en-us/profile/info';
   h.data.appleWithdrawalWorkflow = { version: 1, records: {} };
-  h.data.appleJobRanking = { version: 1, jobs: { [baseId]: { ...job, queueStatus: 'applying' } },
+  h.data.appleJobRanking = { version: 1, jobs: { [jobId]: { ...job, queueStatus: 'applying' } },
     searches: {}, applicationFailures: {}, reservations: [{ jobId, startedAt: Date.now() }],
     capacitySnapshot: capacitySnapshot(h.data[journalKey].startedAt, options.cachedIds) };
   const readMetadata = h.sandbox.CareerPeelerJobStore.getMetadata;
@@ -373,7 +373,7 @@ test('two reviewed roles complete owned redirect verification within one unchang
   h.sandbox.delay = async () => {};
   const sessionId = await h.sandbox.claimAppleApplicationSession(roles, { sourceTabId: 1, sourceWindowId: 1 });
   h.data.appleWithdrawalWorkflow = { version: 1, records: {} };
-  h.data.appleJobRanking = { version: 1, jobs: Object.fromEntries(roles.map(role => [role.jobId.split('-')[0],
+  h.data.appleJobRanking = { version: 1, jobs: Object.fromEntries(roles.map(role => [role.jobId,
     { ...role, queueStatus: 'applying' }])), searches: {}, applicationFailures: {},
     reservations: roles.map(role => ({ jobId: role.jobId, startedAt: Date.now() })),
     capacitySnapshot: capacitySnapshot(h.data[journalKey].startedAt) };

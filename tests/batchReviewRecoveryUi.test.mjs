@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 
-let server, Review, source;
+let server, Review, Jobs, source;
 const selectedIds = ["200000101-0836", "200000102-9999"];
 const batch = { jobs: selectedIds.map((jobId, index) => ({ jobId, title: `Engineer ${index + 1}`, score: 90,
   eligible: true, url: `https://jobs.apple.com/en-us/details/${jobId}/engineer` })),
@@ -17,7 +17,7 @@ const recoveryJob = { jobId: "200000103-0836", title: "Previously Interrupted En
 before(async () => {
   server = await createServer({ configFile: false, plugins: [react()], appType: "custom", logLevel: "error",
     server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
-  ({ ApplicationBatchReview: Review } = await server.ssrLoadModule("/src/sidepanel/components/RankedJobsSection.jsx"));
+  ({ ApplicationBatchReview: Review, RankedJobsSection: Jobs } = await server.ssrLoadModule("/src/sidepanel/components/RankedJobsSection.jsx"));
   source = await readFile(new URL("../src/sidepanel/components/RankedJobsSection.jsx", import.meta.url), "utf8");
 });
 after(async () => { await server?.close(); });
@@ -45,6 +45,7 @@ function preparationHarness(response = { ok: true, data: batch }, options = {}) 
     setError: value => { state.error = value; }, setBatchReviewErrorType: value => { state.errorType = value; },
     setBatchReviewErrorJob: value => { state.errorJob = value; },
     setReviewedQueueToken: value => { state.reviewToken = value; },
+    setConfirmedBatchToken: value => { state.confirmedBatchToken = value; },
     setView: update => { state.view = update(state.view); },
     getActiveTab: options.getActiveTab || (async () => ({ id: 7, windowId: 1, url: "https://jobs.apple.com/en-us/search" })),
     save: options.save || (async () => ({ resume: "offline" })),
@@ -162,6 +163,61 @@ test("a prepared cached count is not advertised as a fresh sync and retains cons
   const concerns = render({ batch: { ...batch, reviewToken: "concerns", reviewCount: 1 }, reviewAcknowledged: false });
   assert.match(concerns, /I Reviewed The Match Concerns/);
   assert.match(concerns, /<button[^>]*disabled=""[^>]*>Confirm And Apply \(2\)<\/button>/);
+});
+
+test("an upgraded Auto profile starts with automatic scans disabled until checked again", () => {
+  const html = renderToStaticMarkup(createElement(Jobs, { profile: { afterRanking: "auto", autoApplyConsent: true },
+    save() {}, setStatusMessage() {} }));
+  assert.match(html, /<input type="checkbox"\/><span>I Allow Strong Match Applications After Ranking/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Scan &amp; apply to strong matches/);
+});
+
+test("preparing the same selection again and closing the sheet both discard its previous consent", async () => {
+  const h = preparationHarness();
+  h.state.confirmedBatchToken = batch.batchToken;
+  await h.sandbox.prepare();
+  assert.equal(h.state.batch.batchToken, batch.batchToken);
+  assert.equal(h.state.confirmedBatchToken, null);
+  h.state.confirmedBatchToken = batch.batchToken;
+  h.sandbox.cancel();
+  assert.equal(h.state.confirmedBatchToken, null);
+});
+
+test("the panel sends only the confirmation for the chosen workflow and consumes it on acceptance", async () => {
+  const messages = [], errors = [];
+  const sandbox = { applicationBatch: batch, selectedIds: ["another-job"], reviewedQueueToken: "concerns",
+    confirmedBatchToken: null, allowAutomaticScan: true, commitTopN: () => 2, setBusy() {}, setPendingAction() {},
+    setError: error => errors.push(error), setBatchReviewErrorType() {}, setBatchReviewErrorJob() {},
+    getActiveTab: async () => ({ id: 7 }), save: async () => ({ afterRanking: "auto", autoApplyConsent: true }),
+    chrome: { runtime: { sendMessage: async message => { messages.push(message); return { ok: true }; } } },
+    setConfirmedBatchToken: token => { sandbox.confirmedBatchToken = token; },
+    setAllowAutomaticScan: value => { sandbox.allowAutomaticScan = value; },
+    setApplyOpen() {}, setSelectedQueueIds() {}, setView() {}, setStatusMessage() {}, refresh: async () => {} };
+  vm.createContext(sandbox);
+  vm.runInContext(`${handlerSource("act", "\n\n  async function remove")}\nglobalThis.act = act;`, sandbox);
+  await sandbox.act("APPLE_CAREERS_APPLY_JOB_QUEUE");
+  assert.match(errors.at(-1), /this reviewed batch/);
+  sandbox.confirmedBatchToken = "previous-selection";
+  await sandbox.act("APPLE_CAREERS_APPLY_JOB_QUEUE");
+  assert.equal(messages.length, 0);
+  sandbox.confirmedBatchToken = batch.batchToken;
+  await sandbox.act("APPLE_CAREERS_APPLY_JOB_QUEUE");
+  assert.equal(messages[0].confirmedBatchToken, batch.batchToken);
+  assert.equal(messages[0].reviewAcknowledgement, "concerns");
+  assert.deepEqual([...messages[0].selectedIds], selectedIds);
+  assert.equal("confirmAutomaticScan" in messages[0], false);
+  assert.equal(sandbox.confirmedBatchToken, null);
+  await sandbox.act("APPLE_CAREERS_START_JOB_RANKING");
+  assert.equal(messages[1].confirmAutomaticScan, true);
+  assert.equal("confirmedBatchToken" in messages[1], false);
+  assert.equal("reviewAcknowledgement" in messages[1], false);
+  assert.equal(sandbox.allowAutomaticScan, false);
+  sandbox.confirmedBatchToken = batch.batchToken;
+  for (const type of ["APPLE_CAREERS_START_JOB_RANKING", "APPLE_CAREERS_RESUME_JOB_RANKING"]) {
+    await sandbox.act(type);
+    assert.match(errors.at(-1), /this scan/);
+  }
+  assert.equal(messages.length, 2);
 });
 
 test("an error cannot leave the old prepared batch actionable", () => {
@@ -369,9 +425,30 @@ test("a cancelled late failure cannot reopen the sheet or overwrite a newer prep
   assert.equal(h.state.errorJob, null);
 });
 
+test("review top or selected prepares only the approved full posting IDs returned by the worker", async () => {
+  for (const selection of [[], selectedIds]) {
+    const messages = [], reviews = [], checked = [];
+    const sandbox = { selectedIds: selection, visible: batch.jobs, reviewedQueueToken: null, commitTopN: () => 2,
+      setBusy() {}, setPendingAction() {}, setError(value) { assert.equal(value, ""); },
+      setBatchReviewErrorType() {}, setBatchReviewErrorJob() {}, setQueueOpen() {}, setSelectedIds() {},
+      getActiveTab: async () => ({ id: 7 }), save: async () => ({ afterRanking: "review" }),
+      chrome: { runtime: { sendMessage: async message => {
+        messages.push(message); return { ok: true, queuedIds: [selectedIds[1]] };
+      } } }, setSelectedQueueIds: ids => checked.push([...ids]), reviewSelectedBatch: async ids => reviews.push([...ids]) };
+    vm.createContext(sandbox);
+    vm.runInContext(`${handlerSource("act", "\n\n  async function remove")}\nglobalThis.queue = act;`, sandbox);
+    await sandbox.queue("APPLE_CAREERS_QUEUE_TOP_JOBS");
+    assert.deepEqual(messages.map(message => message.type), ["APPLE_CAREERS_QUEUE_TOP_JOBS"]);
+    assert.deepEqual([...messages[0].selectedIds], selection);
+    assert.deepEqual([...messages[0].candidateIds], selectedIds);
+    assert.deepEqual(reviews, [[selectedIds[1]]]);
+    assert.deepEqual(checked, reviews);
+  }
+});
+
 test("a recovery error at Confirm performs preparation once and never retries Apply automatically", async () => {
   const messages = [], preparations = [], cleared = [];
-  const sandbox = { applicationBatch: batch, selectedIds: [], visible: [], reviewedQueueToken: null,
+  const sandbox = { applicationBatch: batch, selectedIds: [], visible: [], reviewedQueueToken: null, confirmedBatchToken: batch.batchToken,
     commitTopN: () => 12, setBusy() {}, setPendingAction() {}, setError() {}, setBatchReviewErrorType() {}, setBatchReviewErrorJob() {},
     getActiveTab: async () => ({ id: 7, windowId: 1 }), save: async () => ({ afterRanking: "review" }),
     chrome: { runtime: { sendMessage: async message => { messages.push(message); return {
@@ -396,7 +473,7 @@ test("Confirm failures retain top-level and nested blocking-role context and cle
   ]) {
     const messages = [], cleared = [];
     const state = { error: "Previous error", errorType: "batch_review_failed", errorJob: { ...batch.jobs[0], source: "selection" } };
-    const sandbox = { applicationBatch: batch, selectedIds: [], visible: [], reviewedQueueToken: null,
+    const sandbox = { applicationBatch: batch, selectedIds: [], visible: [], reviewedQueueToken: null, confirmedBatchToken: batch.batchToken,
       commitTopN: () => 12, setBusy() {}, setPendingAction() {},
       setError: value => { state.error = value; }, setBatchReviewErrorType: value => { state.errorType = value; },
       setBatchReviewErrorJob: value => { state.errorJob = value; },

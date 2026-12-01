@@ -112,7 +112,6 @@ globalThis.__backgroundTestApi = {
   classifyWorkflowError,
   compactResumeMatch,
   decisionFromLlmResult,
-  getHardSkipTitleReason,
   getAutoApplyReadinessError,
   getDurableJobIdentity,
   getJobIdFromUrl,
@@ -185,7 +184,6 @@ const {
   classifyWorkflowError,
   compactResumeMatch,
   decisionFromLlmResult,
-  getHardSkipTitleReason,
   getAutoApplyReadinessError,
   getDurableJobIdentity,
   getJobIdFromUrl,
@@ -483,14 +481,6 @@ test("statusFromDecision maps decisions to storage statuses", () => {
   assert.equal(statusFromDecision("Unknown"), "seen");
 });
 
-test("getHardSkipTitleReason flags seniority and internship titles", () => {
-  assert.match(getHardSkipTitleReason("Senior Software Engineer"), /senior-level/);
-  assert.match(getHardSkipTitleReason("Engineering Manager"), /manager-level/);
-  assert.match(getHardSkipTitleReason("Software Engineering Internship"), /internship/);
-  assert.match(getHardSkipTitleReason("Engineering Program Management Undergrad Internships"), /internship/);
-  assert.equal(getHardSkipTitleReason("Software Engineer"), null);
-});
-
 test("getYoeHardSkip flags required experience above the user's profile", () => {
   const job = { requiredYears: 8, matches: [] };
   const hardSkip = getYoeHardSkip(job, { userYearsOfExperience: 2 });
@@ -519,8 +509,6 @@ test("applyRequiredYoeHardSkip overrides the decision only when YOE truly exceed
 test("isLocalHardSkip excludes confident skip reasons but lets soft seniority/domain-mismatch signal skips through", () => {
   const confidentReasons = [
     "Matched your no-match keyword list: Swift.",
-    "Title appears senior-level: Senior Software Engineer.",
-    "Title appears to be an internship: Software Engineering Intern.",
     "A required experience sentence appears to exceed your 2 years of experience.",
     "A high years-of-experience signal (10+ years) appears to exceed your 2 years of experience.",
     "Hard skip: Required YOE is 5, above your 2 years of experience.",

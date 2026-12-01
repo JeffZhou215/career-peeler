@@ -90,6 +90,9 @@ test("Setup exposes clearable personal choices and no default immediate start", 
   }
   assert.match(html, /id="available-start-date"[^>]*type="date"|type="date"[^>]*id="available-start-date"/);
   assert.match(html, /I Can Start Immediately/);
+  assert.match(html, /Authorized to Work in the U.S./);
+  assert.match(html, /Requires U.S. Sponsorship/);
+  assert.match(html, /questions that name no country/);
   assert.doesNotMatch(html, /type="checkbox"[^>]*checked=""/);
   assert.match(html, /Missing or ambiguous personal answers stop the application for manual review/);
 });

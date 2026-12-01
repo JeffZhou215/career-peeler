@@ -43,11 +43,11 @@ async function fixture(options = {}) {
   await h.ready;
   h.sandbox.Date = class extends Date { static now() { return now; } };
   h.sandbox.delay = async ms => { now += ms; };
-  h.data.appleJobRanking = { jobs: Object.fromEntries(ids.map(jobId => [ranking.idOf(jobId), {
+  h.data.appleJobRanking = { jobs: Object.fromEntries(ids.map(jobId => [jobId, {
     jobId, title: details.title, url: `https://jobs.apple.com/en-us/details/${jobId}/engineer`, score: 90,
     eligible: true, queueStatus: 'needs_review', profileSignature: h.sandbox.appleRankingProfileSignature(profile),
     postingSignature: core.fingerprintText(JSON.stringify(ranking.postingInput(details))), autoQueuedFrom: { scanId: 'old-scan' }
-  }])), searches: {}, reservations: [], applicationFailures: Object.fromEntries(ids.map(jobId => [ranking.idOf(jobId), {
+  }])), searches: {}, reservations: [], applicationFailures: Object.fromEntries(ids.map(jobId => [jobId, {
     jobId, title: details.title, url: `https://jobs.apple.com/en-us/details/${jobId}/engineer`,
     status: 'needs_review', submissionOutcomeUnknown: false, reason: 'A saved answer was missing.',
     errorType: 'saved_application_answer_unresolved', failedAt: 123, attempts: 2
@@ -56,9 +56,9 @@ async function fixture(options = {}) {
     type: 'APPLE_CAREERS_RETURN_APPLICATIONS_TO_QUEUE', selectedIds, userProfile, tab: source }, sender);
   h.check = (jobId = ids[0], sender = {}) => h.sandbox.dispatch({ type: 'APPLE_CAREERS_CHECK_REVIEW_JOB_PAGE', jobId, tab: source }, sender);
   h.unknown = (jobId = ids[0]) => {
-    const job = h.data.appleJobRanking.jobs[ranking.idOf(jobId)];
+    const job = h.data.appleJobRanking.jobs[jobId];
     job.queueStatus = 'uncertain';
-    const failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(jobId)];
+    const failure = h.data.appleJobRanking.applicationFailures[jobId];
     Object.assign(failure, { status: 'uncertain', submissionOutcomeUnknown: true, verifiedAbsentAt: Date.now() });
     h.data.appleApplicationWorkflow = { id: 'old-owner', status: 'paused', reconciliationRequired: false,
       jobs: { [jobId]: { ...job, state: 'uncertain', workflowSessionId: 'old-owner', submissionOutcome: 'unknown',
@@ -74,7 +74,7 @@ test('batch return revalidates only selected roles, preserves history and queues
   assert.equal(response.ok, true, response.error);
   assert.deepEqual([...response.queuedIds], ids);
   for (const id of ids) {
-    const job = h.data.appleJobRanking.jobs[ranking.idOf(id)], failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(id)];
+    const job = h.data.appleJobRanking.jobs[id], failure = h.data.appleJobRanking.applicationFailures[id];
     assert.equal(job.queueStatus, 'queued'); assert.equal(job.autoQueuedFrom, undefined);
     assert.equal(failure.status, 'requeued'); assert.equal(failure.attempts, 2); assert.equal(failure.failedAt, 123);
     assert.equal(failure.reason, 'A saved answer was missing.');
@@ -91,7 +91,7 @@ test('one-role retry preparation does not queue or include unselected failures',
   const h = await fixture();
   const response = await h.return([ids[0]]);
   assert.deepEqual([...response.queuedIds], [ids[0]]);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, 'needs_review');
   const batch = await h.sandbox.prepareAppleApplicationBatch(profile, [ids[0]], source);
   assert.equal(batch.ok, true, batch.error);
   assert.deepEqual([...batch.data.jobs.map(job => job.jobId)], [ids[0]]);
@@ -128,8 +128,8 @@ test('mixed selection returns a known failure while leaving an absent unknown ou
   assert.deepEqual([...response.queuedIds], [ids[1]]);
   assert.equal(response.blocked[0].jobId, ids[0]);
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, 'unknown');
-  assert.notEqual(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'queued');
-  assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, true);
+  assert.notEqual(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'queued');
+  assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, true);
   const view = await h.sandbox.getAppleRankingView(profile);
   assert.equal(view.applicationFailures.find(job => job.jobId === ids[0]).canReturnToQueue, false);
   assert.equal(h.data.appleJobRanking.reservations[0].jobId, ids[0]);
@@ -155,7 +155,7 @@ for (const mode of ['unavailable', 'changed', 'disabled', 'submitted']) {
     const response = await h.return();
     assert.deepEqual([...response.queuedIds], [ids[1]], response.error);
     assert.equal(response.blocked[0].jobId, ids[0]);
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus,
+    assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus,
       mode === 'unavailable' ? 'unavailable' : mode === 'submitted' ? 'page_submitted' : 'needs_review');
   });
 }
@@ -164,7 +164,7 @@ test('an identity mismatch aborts the check without returning any roles', async 
   const h = await fixture(); h.modes[ids[1]] = 'identity';
   const response = await h.return();
   assert.equal(response.ok, false); assert.equal(response.errorType, 'job_identity_mismatch');
-  assert.ok(ids.every(id => h.data.appleJobRanking.jobs[ranking.idOf(id)].queueStatus === 'needs_review'));
+  assert.ok(ids.every(id => h.data.appleJobRanking.jobs[id].queueStatus === 'needs_review'));
 });
 
 test('returning jobs to queue does not request inventory even when capacity synchronization would fail', async () => {
@@ -179,7 +179,7 @@ test('Submitted on the exact job page excludes it without reading inventory or c
   const h = await fixture(); h.modes[ids[0]] = 'submitted';
   const response = await h.return([ids[0]]);
   assert.equal(response.queuedIds.length, 0); assert.equal(response.blocked[0].errorType, 'already_applied');
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'page_submitted');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'page_submitted');
   assert.ok(!h.calls.messages.some(m => /GET_.*SUBMITTED_HISTORY/.test(m.type)));
 });
 
@@ -189,10 +189,10 @@ test('changed resume, missing answers, and mismatched full IDs cannot be requeue
     if (change === 'resume') p = { ...profile, userYearsOfExperience: 7 };
     if (change === 'answer') p = { ...profile, workAuthorized: '' };
     if (change === 'id') selected = [ids[0].replace('0836', '9999')];
-    if (change === 'legacy') h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].legacy = true;
+    if (change === 'legacy') h.data.appleJobRanking.applicationFailures[ids[0]].legacy = true;
     const response = await h.return(selected, p);
     assert.ok(!response.ok || !response.queuedIds.length, change);
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+    assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
     if (change !== 'answer') assert.equal(h.calls.created.length, 0);
   }
 });
@@ -202,8 +202,8 @@ test('a persistence failure does not report success or discard the failure recor
   h.sandbox.CareerPeelerJobStore.updateCollections = async () => { throw new Error('Synthetic retry write failure'); };
   const response = await h.return([ids[0]]);
   assert.equal(response.ok, false); assert.match(response.error, /write failure/);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
-  assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].status, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].status, 'needs_review');
 });
 
 test('concurrent requests and cancellation during a delayed read do not start or queue an application', async () => {
@@ -215,19 +215,19 @@ test('concurrent requests and cancellation during a delayed read do not start or
   await h.sandbox.stopAppleJobRanking(); release();
   const response = await pending;
   assert.equal(response.ok, false); assert.equal(response.errorType, 'stopped_by_user');
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
 });
 
 test('a late durable unknown outcome overrides earlier safe metadata before committing the queue', async () => {
   const h = await fixture({ onDetail: (_id, f) => { f.unknown(); } });
   const response = await h.return([ids[0]]);
   assert.equal(response.queuedIds.length, 0); assert.equal(response.blocked[0].errorType, 'submission_outcome_unknown');
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'uncertain');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'uncertain');
 });
 
 test('requeued history cannot hide a newly discovered durable unknown outcome', async () => {
   const h = await fixture(); await h.return([ids[0]]); h.unknown();
-  h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].status = 'requeued';
+  h.data.appleJobRanking.applicationFailures[ids[0]].status = 'requeued';
   const view = await h.sandbox.getAppleRankingView(profile);
   const failure = view.applicationFailures.find(job => job.jobId === ids[0]);
   assert.equal(failure.status, 'uncertain'); assert.equal(failure.canReturnToQueue, false);
@@ -241,7 +241,7 @@ test('an unknown outcome arriving immediately before the atomic queue commit can
   const result = await h.return([ids[0]]);
   assert.equal(result.queuedIds.length, 0); assert.equal(result.blocked[0].errorType, 'submission_outcome_unknown');
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, 'unknown');
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'uncertain');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'uncertain');
 });
 
 test('real IndexedDB transactions retain a late unknown journal and do not commit a stale requeue', async () => {
@@ -267,8 +267,8 @@ test('real IndexedDB transactions retain a late unknown journal and do not commi
     assert.equal(response.queuedIds.length, 0);
     assert.equal(response.blocked[0].errorType, 'submission_outcome_unknown');
     const saved = (await store.get('appleJobRanking')).appleJobRanking;
-    assert.equal(saved.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
-    assert.equal(saved.applicationFailures[ranking.idOf(ids[0])].status, 'needs_review');
+    assert.equal(saved.jobs[ids[0]].queueStatus, 'needs_review');
+    assert.equal(saved.applicationFailures[ids[0]].status, 'needs_review');
     assert.equal((await store.getMetadata('appleApplicationWorkflow')).jobs[ids[0]].submissionOutcome, 'unknown');
   } finally { for (const database of databases) database.close(); }
 });
@@ -283,16 +283,16 @@ test('repeated successful returns deduplicate roles and preserve previous failur
 
 test('a reviewed retry survives worker restart after an interrupted ordinary form without changing cancellation', async () => {
   const h = await fixture();
-  const job = h.data.appleJobRanking.jobs[ranking.idOf(ids[0])];
-  Object.assign(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])], { errorType: 'worker_interrupted', legacy: true });
+  const job = h.data.appleJobRanking.jobs[ids[0]];
+  Object.assign(h.data.appleJobRanking.applicationFailures[ids[0]], { errorType: 'worker_interrupted', legacy: true });
   h.data.appleApplicationWorkflow = { id: 'stopped-form', owner: 'previous-worker', status: 'cancelled', stopRequested: true,
     reconciliationRequired: false, jobs: { [ids[0]]: { ...job, state: 'failed', stepPending: false,
       submissionOutcome: 'not_attempted', submissionAttemptCount: 0, reconciliation: 'not_attempted' } } };
   assert.deepEqual([...(await h.return([ids[0]])).queuedIds], [ids[0]]);
   const restarted = createBackgroundHarness([{ ...source }], { data: h.data });
   await restarted.ready;
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'queued');
-  assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].status, 'requeued');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'queued');
+  assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].status, 'requeued');
   assert.equal(h.data.appleApplicationWorkflow.status, 'cancelled');
   assert.equal(h.data.appleApplicationWorkflow.stopRequested, true);
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, 'not_attempted');
@@ -316,8 +316,8 @@ for (const [mode, state] of [['apply', 'submit'], ['submitted', 'submitted'], ['
     assert.equal(h.data.appleJobRanking.capacitySnapshot, undefined);
     assert.equal(h.calls.created.length, 1); assert.equal(h.calls.created[0].active, false);
     assert.ok(!h.calls.messages.some(m => /SUBMITTED_HISTORY|RUN_APPLICATION|AUTHORIZE|SCORE/.test(m.type)));
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, 'needs_review');
-    if (state === 'submit') assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+    assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, 'needs_review');
+    if (state === 'submit') assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
     else {
       const view = await h.sandbox.getAppleRankingView(profile);
       for (const key of ['ranked', 'candidates', 'queued', 'staleMatches', 'excludedMatches']) {
@@ -338,7 +338,7 @@ for (const mode of ['submitted', 'unavailable']) {
     assert.equal((await h.check()).ok, true);
     assert.deepEqual(h.data.appleApplicationWorkflow, journal);
     assert.deepEqual(h.data.appleJobRanking.reservations, reservations);
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'uncertain');
+    assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'uncertain');
     const view = await h.sandbox.getAppleRankingView(profile);
     const failure = view.applicationFailures.find(job => job.jobId === ids[0]);
     assert.equal(failure.status, 'uncertain'); assert.equal(failure.submissionOutcomeUnknown, true);
@@ -349,19 +349,19 @@ for (const mode of ['submitted', 'unavailable']) {
 
 test('page exclusion survives worker restart, stale queue status, profile changes, and direct batch messages', async () => {
   const h = await fixture(); h.modes[ids[0]] = 'unavailable'; await h.check();
-  h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus = 'queued';
+  h.data.appleJobRanking.jobs[ids[0]].queueStatus = 'queued';
   const restarted = createBackgroundHarness([{ ...source }], { data: h.data }); await restarted.ready;
   for (const p of [profile, { ...profile, userYearsOfExperience: 5 }]) {
     const view = await restarted.sandbox.getAppleRankingView(p);
     for (const key of ['queued', 'ranked', 'excludedMatches', 'staleMatches']) assert.ok(!view[key].some(job => job.jobId === ids[0]), key);
   }
   await assert.rejects(restarted.sandbox.readAppleSelectedApplicationBatch(profile, [ids[0]]), /selected roles|available|queued/i);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].submissionQueueExclusion.state, 'unavailable');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].submissionQueueExclusion.state, 'unavailable');
 });
 
 test('legacy unavailable diagnostic is excluded immediately without rescanning or a matching profile', async () => {
   const h = await fixture();
-  const id = ranking.idOf(ids[0]);
+  const id = ids[0];
   h.data.appleJobRanking.jobs[id].queueStatus = 'queued';
   h.data.appleJobRanking.applicationFailures[id].errorType = 'job_unavailable';
   await assert.rejects(h.sandbox.readAppleSelectedApplicationBatch(profile, [ids[0]]), /selected roles|available|queued/i);
@@ -375,8 +375,8 @@ test('a different full-ID variant cannot exclude the stored job sharing its base
   const h = await fixture();
   const other = ids[0].replace('0836', '9999');
   await h.sandbox.recordAppleJobPageExclusion(other, `https://jobs.apple.com/en-us/details/${other}/engineer`, 'unavailable');
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].submissionQueueExclusion, undefined);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].submissionQueueExclusion, undefined);
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
 });
 
 test('a failed page-status persistence is reported without claiming removal or changing capacity', async () => {
@@ -384,7 +384,7 @@ test('a failed page-status persistence is reported without claiming removal or c
   h.sandbox.CareerPeelerJobStore.updateCollections = async () => { throw new Error('Synthetic exclusion write failure'); };
   const response = await h.check();
   assert.equal(response.ok, false); assert.match(response.error, /write failure/);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].submissionQueueExclusion, undefined);
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].submissionQueueExclusion, undefined);
   assert.equal(h.data.appleJobRanking.capacitySnapshot, undefined);
 });
 
@@ -392,7 +392,7 @@ test('unverified, disabled, or different-ID job pages never become removed or su
   for (const mode of ['disabled', 'identity']) {
     const h = await fixture(); h.modes[ids[0]] = mode;
     assert.equal((await h.check()).ok, false);
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].submissionQueueExclusion, undefined);
+    assert.equal(h.data.appleJobRanking.jobs[ids[0]].submissionQueueExclusion, undefined);
   }
 });
 
@@ -406,7 +406,7 @@ test('repeated status checks and Stop cannot start competing work or queue an ap
   const response = await pending;
   assert.equal(response.ok, false); assert.equal(response.errorType, 'stopped_by_user');
   assert.equal(h.calls.created.length, 1);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
 });
 
 test('content scripts cannot request the extension-only job-page check', async () => {
@@ -417,7 +417,7 @@ test('content scripts cannot request the extension-only job-page check', async (
 
 async function interruptedOrdinaryForm(options = {}) {
   const h = await fixture(options);
-  const jobId = ids[0], id = ranking.idOf(jobId), job = h.data.appleJobRanking.jobs[id];
+  const jobId = ids[0], id = jobId, job = h.data.appleJobRanking.jobs[id];
   const failure = h.data.appleJobRanking.applicationFailures[id];
   Object.assign(failure, { submissionOutcomeUnknown: true, status: 'uncertain',
     workflowSessionId: 'interrupted-form', errorType: 'apply_failed' });
@@ -442,7 +442,7 @@ test('page-only checks cannot unlock interrupted forms; explicit verified no-Sub
   const verified = await h.verify();
   assert.equal(verified.ok, true, verified.error);
   assert.equal(verified.data.resolved, true);
-  const failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])];
+  const failure = h.data.appleJobRanking.applicationFailures[ids[0]];
   assert.equal(failure.submissionOutcomeUnknown, false);
   assert.equal(failure.status, 'needs_review');
   assert.equal((await h.sandbox.getAppleRankingView(profile)).applicationFailures.find(f => f.jobId === ids[0]).canReturnToQueue, true);
@@ -458,7 +458,7 @@ for (const options of [{ failedInventory: true }, { failedRevocation: true }]) {
     const h = await interruptedOrdinaryForm(options);
     const result = await h.verify();
     assert.equal(result.ok, false);
-    assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, true);
+    assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, true);
     assert.ok(h.data.appleJobRanking.reservations.some(r => r.jobId === ids[0]));
     assert.equal((await h.sandbox.getAppleRankingView(profile)).applicationFailures.find(f => f.jobId === ids[0]).canReturnToQueue, false);
     assert.equal(h.calls.messages.some(m => /RUN_APPLICATION|AUTHORIZE_WORKFLOW/.test(m.type)), false);
@@ -471,7 +471,7 @@ test('a genuinely unknown Submit stays locked after explicit empty-inventory ver
     submissionAttemptCount: 1, submitAuthorizedStep: 'form-step', submitIntentAt: Date.now() });
   const verified = await h.verify();
   assert.equal(verified.ok, true, verified.error); assert.equal(verified.data.resolved, false);
-  assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, true);
+  assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, true);
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, 'unknown');
   assert.ok(h.data.appleJobRanking.reservations.some(r => r.jobId === ids[0]));
   assert.equal((await h.return([ids[0]])).queuedIds.length, 0);
@@ -485,32 +485,32 @@ test('verified ordinary-form recovery preserves explicit cancellation and does n
   assert.equal(verified.ok, true, verified.error);
   assert.equal(h.data.appleApplicationWorkflow.status, 'cancelled');
   assert.equal(h.data.appleApplicationWorkflow.stopRequested, true);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, 'needs_review');
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, 'needs_review');
   assert.equal(h.calls.messages.some(m => /RUN_APPLICATION|AUTHORIZE_WORKFLOW/.test(m.type)), false);
 });
 
 test('a no-Submit reconciliation repairs only a failure bound to that same operation', async () => {
   for (const scenario of ['missing session', 'other session', 'other full ID', 'explicit Submit error']) {
     const h = await interruptedOrdinaryForm();
-    const failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])];
+    const failure = h.data.appleJobRanking.applicationFailures[ids[0]];
     if (scenario === 'missing session') delete failure.workflowSessionId;
     if (scenario === 'other session') failure.workflowSessionId = 'another-attempt';
     if (scenario === 'other full ID') failure.jobId = ids[0].replace('0836', '9999');
     if (scenario === 'explicit Submit error') failure.errorType = 'clicked_but_unconfirmed';
     await h.verify();
-    assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, true, scenario);
+    assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, true, scenario);
   }
 });
 
 test('legacy worker-interruption metadata needs its exact recovery event and full job identity', async () => {
   for (const matches of [true, false]) {
     const h = await interruptedOrdinaryForm();
-    const failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])];
+    const failure = h.data.appleJobRanking.applicationFailures[ids[0]];
     delete failure.workflowSessionId;
     Object.assign(failure, { errorType: 'worker_interrupted', failedAt: matches ? 321 : 654, legacy: true });
     h.data.appleApplicationWorkflow.recoveredAt = 321;
     await h.verify();
-    assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, !matches);
+    assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, !matches);
   }
 });
 
@@ -526,7 +526,7 @@ test('reconciliation metadata repair rechecks the durable journal atomically bef
       return update(keys, callback);
     };
     await h.verify();
-    assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].submissionOutcomeUnknown, true, scenario);
+    assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].submissionOutcomeUnknown, true, scenario);
     assert.equal((await h.sandbox.getAppleRankingView(profile)).applicationFailures.find(f => f.jobId === ids[0]).canReturnToQueue, false, scenario);
   }
 });
@@ -534,7 +534,7 @@ test('reconciliation metadata repair rechecks the durable journal atomically bef
 test('no-Submit proof rejects pending, attempted, unreconciled, or inconsistent operation records', async () => {
   const h = await interruptedOrdinaryForm();
   const journal = h.data.appleApplicationWorkflow;
-  const failure = h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])];
+  const failure = h.data.appleJobRanking.applicationFailures[ids[0]];
   const safe = { ...journal.jobs[ids[0]], state: 'failed', stepPending: false,
     reconciliation: 'not_attempted', reconciledAt: Date.now() };
   assert.equal(h.sandbox.appleFailureHasReconciledNoSubmit(failure, safe, journal), true);

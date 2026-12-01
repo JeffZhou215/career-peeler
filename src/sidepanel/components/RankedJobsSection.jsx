@@ -6,6 +6,7 @@ import { FunctionSection } from "./FunctionSection";
 import { CompactRoleCard } from "./CompactRoleCard";
 import { SelectionCapacitySummary } from "./SelectionCapacitySummary";
 import { CurrentRoleApplication } from "./CurrentRoleApplication";
+import { ranking } from "../lib/assessment";
 import { getActiveTab, formatRelativeTime } from "../lib/format";
 
 const RANKING_VIEW_KEY = "appleCareersRankingView";
@@ -124,6 +125,8 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedQueueIds, setSelectedQueueIds] = useState([]);
   const [applicationBatch, setApplicationBatch] = useState(null);
+  const [confirmedBatchToken, setConfirmedBatchToken] = useState(null);
+  const [allowAutomaticScan, setAllowAutomaticScan] = useState(false);
   const [applyOpen, setApplyOpen] = useState(false);
   const batchSelection = useRef([]);
   const batchReviewGeneration = useRef(0);
@@ -293,35 +296,49 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
     setError("");
     setBatchReviewErrorType("");
     setBatchReviewErrorJob(null);
-    let preparingRecovery = false;
+    let handedOffToReview = false;
     try {
       const tab = await getActiveTab();
       const savedProfile = await save();
-      const response = await chrome.runtime.sendMessage({ type: type === "APPLE_CAREERS_RESUME_JOB_RANKING" ? "APPLE_CAREERS_START_JOB_RANKING" : type, userProfile: savedProfile, topN: requestedTopN,
-        reviewAcknowledgement: reviewedQueueToken, tab,
-        selectedIds: type === "APPLE_CAREERS_APPLY_JOB_QUEUE" ? applicationBatch?.jobs.map(job => String(job.jobId)) : selectedIds,
+      const resume = type === "APPLE_CAREERS_RESUME_JOB_RANKING";
+      const startScan = resume || type === "APPLE_CAREERS_START_JOB_RANKING";
+      const startBatch = type === "APPLE_CAREERS_APPLY_JOB_QUEUE";
+      const autoApply = startScan && savedProfile.afterRanking === "auto";
+      if (autoApply && !allowAutomaticScan) throw new Error("Allow strong match applications for this scan before starting.");
+      if (startBatch && (!confirmedBatchToken || confirmedBatchToken !== applicationBatch?.batchToken)) {
+        throw new Error("Allow submission of this reviewed batch before applying.");
+      }
+      const response = await chrome.runtime.sendMessage({ type: resume ? "APPLE_CAREERS_START_JOB_RANKING" : type, userProfile: savedProfile, topN: requestedTopN, tab,
+        selectedIds: startBatch ? applicationBatch.jobs.map(job => String(job.jobId)) : selectedIds,
         candidateIds: type === "APPLE_CAREERS_QUEUE_TOP_JOBS" ? visible.map(job => String(job.jobId)) : undefined,
-        batchToken: type === "APPLE_CAREERS_APPLY_JOB_QUEUE" ? applicationBatch?.batchToken : undefined,
-        resume: type === "APPLE_CAREERS_RESUME_JOB_RANKING",
-        autoApply: savedProfile.afterRanking === "auto" });
+        ...(startBatch ? { confirmedBatchToken, reviewAcknowledgement: reviewedQueueToken } : {}),
+        ...(startScan ? { resume, autoApply, confirmAutomaticScan: autoApply && allowAutomaticScan } : {}) });
       if (!response?.ok) {
         if (type === "APPLE_CAREERS_APPLY_JOB_QUEUE" && (response?.errorType || response?.data?.errorType) === "workflow_recovery_required") {
           // Recheck once, then leave a fresh batch for explicit confirmation.
           // Never retry Apply automatically after an interrupted workflow.
-          preparingRecovery = true;
+          handedOffToReview = true;
           await reviewSelectedBatch(applicationBatch.jobs.map(job => String(job.jobId)));
           return;
         }
         throw Object.assign(new Error(response?.error || "The job queue could not be updated."),
           { errorType: response?.errorType || response?.data?.errorType, errorJob: response?.errorJob || response?.data?.errorJob || null });
       }
-      if (type === "APPLE_CAREERS_QUEUE_TOP_JOBS") { setQueueOpen(true); setSelectedIds([]); }
+      if (type === "APPLE_CAREERS_QUEUE_TOP_JOBS") {
+        const queued = response.queuedIds;
+        if (!Array.isArray(queued) || !queued.length) throw new Error("The queue changed. Refresh the ranked list and review your selection.");
+        setQueueOpen(true); setSelectedIds([]); setSelectedQueueIds(queued);
+        handedOffToReview = true;
+        await reviewSelectedBatch(queued);
+        return;
+      }
       if (type === "APPLE_CAREERS_APPLY_JOB_QUEUE") {
+        setConfirmedBatchToken(null);
         setApplyOpen(false); setSelectedQueueIds([]);
         setView(current => current ? { ...current, running: true, workflowMode: "queue", phase: "Checking selected job status" } : current);
       }
-      setStatusMessage(type === "APPLE_CAREERS_QUEUE_TOP_JOBS" ? `${response.count} top-ranked jobs saved to the application queue.${response.reviewCount ? ` ${response.reviewCount} have match concerns to review before applying.` : ""}`
-        : type === "APPLE_CAREERS_REFRESH_QUEUE_CAPACITY" ? "Active submission count refreshed without LLM matching."
+      if (autoApply) setAllowAutomaticScan(false);
+      setStatusMessage(type === "APPLE_CAREERS_REFRESH_QUEUE_CAPACITY" ? "Active submission count refreshed without LLM matching."
         : type === "APPLE_CAREERS_APPLY_JOB_QUEUE" ? "Checking selected job pages. Capacity is verified once before applying."
           : type === "APPLE_CAREERS_STOP_JOB_RANKING" ? "Stopping after the current action; saved matches remain available."
             : "Ranking all pages of the current filtered Apple search. Results appear as jobs are scored.");
@@ -331,7 +348,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
       setError(failure?.message || "The job queue could not be updated.");
       setBatchReviewErrorType(failure?.errorType || "");
       setBatchReviewErrorJob(failure?.errorJob || null);
-    } finally { if (!preparingRecovery) { setBusy(false); setPendingAction(null); } }
+    } finally { if (!handedOffToReview) { setBusy(false); setPendingAction(null); } }
   }
 
   async function remove(jobId) {
@@ -356,6 +373,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
     setBatchReviewErrorType("");
     setBatchReviewErrorJob(null);
     setReviewedQueueToken(null);
+    setConfirmedBatchToken(null);
     try {
       const tab = await getActiveTab();
       if (!current()) return;
@@ -388,6 +406,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
       return;
     }
     if (event?.type !== "close") batchReviewClosePending.current = true;
+    setConfirmedBatchToken(null);
     setBatchReviewErrorJob(null);
     const request = batchReviewRequest.current;
     if (request) {
@@ -430,7 +449,8 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
   const listJobs = listView === "excluded" ? view?.excludedMatches || []
     : listView === "stale" ? view?.staleMatches || [] : jobs;
   const visible = listJobs.filter(matchesSearch);
-  const n = Math.min(visible.length, topN, capacity?.known ? capacity.remaining : topN);
+  const distinctRoles = new Set(visible.map(job => ranking.idOf(job.jobId))).size;
+  const n = Math.min(distinctRoles, topN, capacity?.known ? capacity.remaining : topN);
   const latestSearch = view?.latestSearch || Object.values(view?.searches || {}).sort((a, b) => b.startedAt - a.startedAt)[0];
   const canQueue = listView === "ranked" && (selectedIds.length > 0 || n > 0);
 
@@ -453,7 +473,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
         : /50-application target/i.test(view?.phase || "") ? "Application Limit Reached"
           : /Ranking stopped/i.test(view?.phase || "") ? "Scan Stopped"
             : latestSearch?.complete && /rank/i.test(view?.phase || "") ? "Ranking Complete"
-              : view?.phase ? "Rankings Saved" : "Ready To Rank";
+              : view?.phase ? "Rankings Saved" : "No Scan Yet";
 
   function jobCard(job, disclosureGroup) {
     const queued = job.queueStatus === "queued";
@@ -472,7 +492,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
       <span className="compact-role-meta">{job.discoveryStatus === "current_scan" ? "Seen In Latest Scan"
         : job.discoveryStatus === "historical_cache" ? "Not In Latest Filter · Availability Unverified"
           : "Filter Membership And Availability Unknown"}</span>
-      {job.localMatch && <details className="compact-fold"><summary>Local Resume Match</summary><div className="compact-fold-body"><span>{job.localMatch.percentage}% Local Overlap</span><p>{job.localMatch.reasons?.join("; ")}</p></div></details>}
+
       {!job.eligible && !!job.blockers?.length && <details className="compact-fold">
         <summary>Match Concerns <span className="function-meta">{job.blockers.length}</span></summary><div className="compact-fold-body"><ul>{job.blockers.map((blocker, index) => <li key={index}>
           {blocker === "Fit is below the threshold for automatic applications." ? "Fit is below the strong match threshold." : blocker}
@@ -496,17 +516,17 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
   return <FunctionSection embedded={embedded} title="Find Your Best Matches" meta={view?.running ? "Running" : `${view?.queued?.length || 0} Queued`}
     defaultOpen running={view?.running}
     headerAction={view?.running && <button type="button" className="danger" disabled={busy} onClick={() => act("APPLE_CAREERS_STOP_JOB_RANKING")}>Stop</button>}
-    help="Rank the complete filtered search against your resume, then choose roles for Application Queue. Applying checks available slots before submission.">
+    help="Scan the jobs matching your Apple filters. Review your choices or let Rolebeam apply to strong matches after the scan finishes. Applying checks available slots before submission.">
     <CurrentRoleApplication save={save} running={busy || view?.running || applyOpen} setStatusMessage={setStatusMessage} onOpenSetup={onOpenSetup}
       onStarted={() => { setView(current => current ? { ...current, running: true, workflowMode: "current_role", phase: "Checking selected job status" } : current); refresh().catch(console.error); }} />
     <div className="ranking-controls">
       <label className="field-label" htmlFor="after-ranking">After Ranking<HelpTooltip label="After Ranking" text="Auto Apply uses only strong matches observed in this completed filtered scan. Cached roles remain available for explicit manual selection. Every application checks the live job, apply action, and capacity." /></label>
-      <select id="after-ranking" disabled={view?.running} value={profile.afterRanking} onChange={(event) => save({ afterRanking: event.target.value })}><option value="review">Review Then Apply</option><option value="auto">Auto Apply Strong Matches</option></select>
-      {profile.afterRanking === "auto" && <label className="checkbox-row consent-row"><input type="checkbox" checked={profile.autoApplyConsent} disabled={view?.running} onChange={(event) => save({autoApplyConsent:event.target.checked})} /><span>I Allow Strong Match Applications After Ranking</span></label>}
+      <select id="after-ranking" disabled={busy || view?.running} value={profile.afterRanking} onChange={(event) => { setAllowAutomaticScan(false); save({ afterRanking: event.target.value }); }}><option value="review">Review Then Apply</option><option value="auto">Auto Apply Strong Matches</option></select>
+      {profile.afterRanking === "auto" && <label className="checkbox-row consent-row"><input type="checkbox" checked={allowAutomaticScan} disabled={busy || view?.running} onChange={(event) => setAllowAutomaticScan(event.target.checked)} /><span>I Allow Strong Match Applications After Ranking</span></label>}
       <div className="compact-actions">
-        <button type="button" className="primary" disabled={busy || view?.running || (profile.afterRanking === "auto" && !profile.autoApplyConsent)} onClick={() => act("APPLE_CAREERS_START_JOB_RANKING")}>Scan And Rank</button>
-        {latestSearch && !latestSearch.complete && <button type="button" className="secondary" disabled={busy || view?.running} onClick={() => act("APPLE_CAREERS_RESUME_JOB_RANKING")}>Resume Scan</button>}
-        {view?.running && <button type="button" className="danger" disabled={busy} onClick={() => act("APPLE_CAREERS_STOP_JOB_RANKING")}>Stop</button>}
+        <button type="button" className="primary" disabled={busy || view?.running || (profile.afterRanking === "auto" && !allowAutomaticScan)} onClick={() => act("APPLE_CAREERS_START_JOB_RANKING")}>{profile.afterRanking === "auto" ? "Scan & apply to strong matches" : "Scan & rank jobs"}</button>
+        {latestSearch && !latestSearch.complete && <button type="button" className="secondary" disabled={busy || view?.running || (profile.afterRanking === "auto" && !allowAutomaticScan)} onClick={() => act("APPLE_CAREERS_RESUME_JOB_RANKING")}>Resume Scan</button>}
+
       </div>
     </div>
     <div className="compact-progress" aria-live="polite"><span><strong>{progressLabel}</strong><RankingScanSummary view={view} search={latestSearch} />
@@ -559,7 +579,7 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
           : listView === "excluded" ? "No excluded or unscored jobs."
             : listView === "stale" ? "No saved scores need updating." : "No ranked jobs yet."}</p>}
         {listView === "ranked" && <div className="compact-actions role-list-actions">
-          <button type="button" className="secondary" disabled={busy || view?.running || !canQueue} onClick={() => act("APPLE_CAREERS_QUEUE_TOP_JOBS")}>{selectedIds.length ? `Queue Selected (${selectedIds.length})` : `Queue Top ${n}`}</button>
+          <button type="button" className="secondary" disabled={busy || view?.running || !canQueue} onClick={() => act("APPLE_CAREERS_QUEUE_TOP_JOBS")}>{selectedIds.length ? `Review selected (${selectedIds.length})` : n ? `Review top ${n}` : "Review matches"}</button>
         </div>}
       </div>
     </details>
@@ -587,9 +607,9 @@ export function RankedJobsSection({ profile, save, setStatusMessage, onSummaryCh
       <ApplicationBatchReview batch={applicationBatch} selectedCount={reviewSelectionCount}
         preparing={pendingAction === "prepare"} starting={pendingAction === "APPLE_CAREERS_APPLY_JOB_QUEUE"}
         busy={busy} error={error} errorType={batchReviewErrorType} errorJob={batchReviewErrorJob} capacity={capacity} workflowRunning={view?.running}
-        allowSubmission={profile.autoApplyConsent} reviewAcknowledged={queueReviewAcknowledged}
+        allowSubmission={Boolean(confirmedBatchToken && confirmedBatchToken === applicationBatch?.batchToken)} reviewAcknowledged={queueReviewAcknowledged}
         onReviewChange={checked => setReviewedQueueToken(checked ? applicationBatch.reviewToken : null)}
-        onConsentChange={checked => save({ autoApplyConsent: checked })}
+        onConsentChange={checked => setConfirmedBatchToken(checked ? applicationBatch.batchToken : null)}
         onConfirm={() => act("APPLE_CAREERS_APPLY_JOB_QUEUE")} onRetry={() => reviewSelectedBatch(batchSelection.current)}
         onCancel={cancelBatchReview} onOpenSetup={() => { setApplyOpen(false); onOpenSetup?.(); }} />
     </Sheet>

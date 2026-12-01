@@ -11,7 +11,7 @@ Rolebeam stores data inside its Chrome extension installation.
 
 Readable PDF text is extracted locally with the bundled PDF.js parser. OpenAI extracts the structured profile from the PDF. Matching uses current resume text when available and the extracted profile otherwise. Replacing the PDF invalidates stale resume evidence.
 
-Descriptions and matching scores are cached and reused while valid. Jobs are stored individually by collection and job ID. Scan progress writes only changed records and checkpoints; cached descriptions can be read by job ID.
+Rankings and queue selections use each posting's full Apple ID, including its location suffix. A scan can retain multiple location variants. Submission analysis reuses a score only while its job identity, posting signature, résumé/model assessment and freshness still match. Available capacity still comes from a verified Apple submissions count. Scan progress writes only changed records and checkpoints; cached descriptions can be read by job ID.
 
 ## Migration And Recovery
 

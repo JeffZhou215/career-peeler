@@ -52,8 +52,8 @@ async function worker(data, tabs, initialInventory) {
 
 async function interruptedApplication(activeJobId = baseId) {
   const data = { appleWithdrawalWorkflow: { version: 1, records: {} },
-    [rankingKey]: { version: 1, jobs: { [baseId]: { ...selected, queueStatus: "queued" },
-      [other.jobId.split("-")[0]]: { ...other, queueStatus: "queued" } }, searches: {},
+    [rankingKey]: { version: 1, jobs: { [selected.jobId]: { ...selected, queueStatus: "queued" },
+      [other.jobId]: { ...other, queueStatus: "queued" } }, searches: {},
     applicationFailures: {}, reservations: [] } };
   const tabs = [{ id: 1, windowId: 1, status: "complete", url: selected.url },
     { id: 2, windowId: 1, status: "complete", url: rolesUrl }];
@@ -82,8 +82,8 @@ function assertUnresolved(h) {
   assert.equal(job.submissionOutcome, "unknown");
   assert.equal(job.submissionAttemptCount, 1);
   assert.ok(h.data[rankingKey].reservations.some(item => item.jobId === selected.jobId), "retain the original exact-ID reservation");
-  assert.notEqual(h.data[rankingKey].jobs[baseId].queueStatus, "submitted", "same-base inventory is not confirmation of the reviewed role");
-  assert.notEqual(h.data[rankingKey].applicationFailures[baseId].status, "submitted");
+  assert.notEqual(h.data[rankingKey].jobs[selected.jobId].queueStatus, "submitted", "same-base inventory is not confirmation of the reviewed role");
+  assert.notEqual(h.data[rankingKey].applicationFailures[selected.jobId].status, "submitted");
   assert.equal(h.data.appleCareersAppliedJobs?.[`apple:${selected.jobId}`], undefined);
   assert.ok(h.calls.messages.every(message => !["APPLE_CAREERS_RUN_APPLICATION_WORKFLOW", "APPLE_CAREERS_AUTHORIZE_WORKFLOW_ACTION"].includes(message.type)),
     "inventory and recovery must not start application actions");
@@ -116,7 +116,7 @@ test("a blocked identity does not contaminate unrelated exact inventory records"
   h.setInventory(inventory([activeRole(baseId), activeRole(other.jobId)]));
   assert.equal((await explicitSync(h)).ok, true);
   assertUnresolved(h);
-  assert.equal(h.data[rankingKey].jobs[other.jobId.split("-")[0]].queueStatus, "submitted");
+  assert.equal(h.data[rankingKey].jobs[other.jobId].queueStatus, "submitted");
   assert.equal((await h.sandbox.appleRankingCapacity(await h.sandbox.readAppleRankingState())).remaining, 48);
 });
 
@@ -161,7 +161,7 @@ test("a later exact-ID inventory resolves recovery and clears its warning withou
   assert.equal(h.data[workflowKey].jobs[selected.jobId].submissionOutcome, "confirmed");
   assert.equal(h.data[workflowKey].jobs[selected.jobId].submissionAttemptCount, 1);
   assert.equal(h.data[rankingKey].reservations.length, 0);
-  assert.equal(h.data[rankingKey].jobs[baseId].queueStatus, "submitted");
+  assert.equal(h.data[rankingKey].jobs[selected.jobId].queueStatus, "submitted");
   assert.equal(h.data.appleSubmissionSyncStatus.state, "synced");
   assert.equal(h.data.appleSubmissionSyncStatus.recoveryWarning == null, true);
   await assert.rejects(h.sandbox.claimAppleApplicationSession([selected]), /confirmed submission/i);
@@ -194,7 +194,7 @@ test("a newly claimed queue stops before applications when its capacity check re
     minimumQualifications: 'Experience building software services.', preferredQualifications: '' };
   const core = require('../lib/core.js');
   const ranking = require('../lib/jobRanking.js');
-  Object.assign(h.data[rankingKey].jobs[other.jobId.split('-')[0]], { eligible: true, score: 90,
+  Object.assign(h.data[rankingKey].jobs[other.jobId], { eligible: true, score: 90,
     profileSignature: h.sandbox.appleRankingProfileSignature(profile),
     postingSignature: core.fingerprintText(JSON.stringify(ranking.postingInput(details))) });
   const observed = { status: 0, description: 0, capacity: 0 };

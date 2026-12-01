@@ -152,6 +152,7 @@ export function hasRequiredApplicationAnswers(profile = {}) {
 }
 
 export function normalizeUserYearsOfExperience(value) {
+  if (value == null || String(value).trim() === "") return DEFAULT_USER_YOE;
   const years = Number(value);
 
   if (!Number.isFinite(years) || years < 0) {
@@ -525,6 +526,7 @@ export function createDefaultProfile() {
 
   return {
     userYearsOfExperience: DEFAULT_USER_YOE,
+    experienceYearsConfirmed: false,
     llmEnabled: false,
     llmApiKey: "",
     llmModel: DEFAULT_LLM_MODEL,
@@ -569,6 +571,7 @@ export function normalizeProfile(rawProfile) {
 
   return {
     userYearsOfExperience: normalizeUserYearsOfExperience(profile.userYearsOfExperience),
+    experienceYearsConfirmed: profile.experienceYearsConfirmed === true,
     llmEnabled: Boolean(profile.llmEnabled),
     llmApiKey: String(profile.llmApiKey || "").trim(),
     llmModel: String(profile.llmModel || DEFAULT_LLM_MODEL).trim() || DEFAULT_LLM_MODEL,

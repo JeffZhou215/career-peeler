@@ -77,7 +77,6 @@ globalThis.__contentTestApi = {
   isAlreadyAppliedDialogText,
   isAnswerControlElement,
   isEssayQuestionLabel,
-  isInternshipTitle,
   isNonAnswerAction,
   isNoAnswerText,
   isCriminalHistoryQuestion,
@@ -131,7 +130,6 @@ const {
   isAlreadyAppliedDialogText,
   isAnswerControlElement,
   isEssayQuestionLabel,
-  isInternshipTitle,
   isNonAnswerAction,
   isNoAnswerText,
   isCriminalHistoryQuestion,
@@ -184,6 +182,16 @@ beforeEach(() => {
 test("parses numeric and word-based years", () => {
   assert.deepEqual(Array.from(parseYears("Requires 2+ years of software experience")), [2]);
   assert.deepEqual(Array.from(parseYears("Requires three years of engineering experience")), [3]);
+});
+
+test("experience ranges use the lower bound and education alternatives go to matching", () => {
+  assert.deepEqual(Array.from(parseYears("Three to five years of industry experience")), [3]);
+  assert.deepEqual(Array.from(parseYears("3–5 years of software experience and 2+ years of SQL")), [3, 2]);
+  assert.deepEqual(Array.from(parseYears("2.5–4 years of development experience")), [2.5]);
+  assert.deepEqual(Array.from(parseYears("Minimum 5 or more years of engineering experience")), [5]);
+  assert.notEqual(classify("Engineer", "Minimum Qualifications\n3–5 years of software experience.", 3).decision, "Likely skip");
+  assert.equal(classify("Engineer", "Minimum Qualifications\n3–5 years of software experience.", 2).requiredYears, 3);
+  assert.equal(classify("Engineer", "Minimum Qualifications\nBS plus 5 years of engineering experience\nor MS plus 2 years of engineering experience.", 2).requiredYears, null);
 });
 
 test("matches exact technical terms without substring false positives", () => {
@@ -1426,57 +1434,19 @@ test("known-site question discovery hard-skips Apple's optional resume-parsing f
   }
 });
 
-test("hard-skips senior titles even with strong technical overlap", () => {
-  const result = classify(
-    "Senior Software Engineer",
-    "Build backend APIs with C# .NET, AWS, DynamoDB, SQS, EventBridge, and Terraform."
-  );
-
-  assert.equal(result.decision, "Likely skip");
-  assert.match(result.reason, /senior-level/i);
+test("a technical race-condition essay reaches the essay path while demographic prompts remain local", () => {
+  const prompt = "Describe how you diagnosed a race condition in a multithreaded service.";
+  assert.equal(isEssayQuestionLabel(prompt), true);
+  assert.equal(isRaceEthnicityQuestion(prompt), false);
+  assert.equal(isEssayQuestionLabel("Describe your race or ethnicity."), false);
+  assert.equal(isRaceEthnicityQuestion("Which race or ethnicity do you identify with?"), true);
 });
 
-test("hard-skips manager titles even with strong technical overlap", () => {
-  const result = classify(
-    "Software Engineering Manager, Apple Services Engineering",
-    "Build backend APIs, microservices, AWS systems, DynamoDB, queues, and distributed services."
-  );
-
-  assert.equal(result.decision, "Likely skip");
-  assert.match(result.reason, /senior-level/i);
-});
-
-test("hard-skips internship titles even with strong technical overlap", () => {
-  const result = classify(
-    "Software Engineering Internship, 2026",
-    "Build backend APIs, microservices, AWS systems, DynamoDB, queues, and distributed services."
-  );
-
-  assert.equal(result.decision, "Likely skip");
-  assert.match(result.reason, /internship/i);
-
-  const pluralResult = classify(
-    "AIML - Summer Intern",
-    "Build backend APIs, microservices, AWS systems, DynamoDB, queues, and distributed services."
-  );
-
-  assert.equal(pluralResult.decision, "Likely skip");
-  assert.match(pluralResult.reason, /internship/i);
-});
-
-test("recognizes internship titles without matching substrings like 'International'", () => {
-  assert.equal(isInternshipTitle("Software Engineering Internship, 2026"), true);
-  assert.equal(isInternshipTitle("AIML - Summer Intern"), true);
-  assert.equal(isInternshipTitle("Interns Program Coordinator"), true);
-  assert.equal(isInternshipTitle("International Software Engineer"), false);
-  assert.equal(isInternshipTitle("Internal Tools Engineer"), false);
-});
-
-test("recognizes plural 'Internships' titles", () => {
-  // \bintern(s|ship)?\b previously missed "Internships" -- neither "s" nor "ship" alone
-  // leaves a word boundary before the trailing "s" in "...ships".
-  assert.equal(isInternshipTitle("Engineering Program Management Undergrad Internships"), true);
-  assert.equal(isInternshipTitle("Software Engineering Internships, 2026"), true);
+test("seniority and internship titles alone do not exclude a role with strong technical overlap", () => {
+  const posting = "Build backend APIs with C# .NET, AWS, DynamoDB, SQS, EventBridge, and Terraform.";
+  for (const title of ["Senior Engineer", "Software Engineering Internship", "Engineering Manager"]) {
+    assert.equal(classify(title, posting).decision, classify("Software Engineer", posting).decision);
+  }
 });
 
 test("hard-skips jobs matching user-defined no-match keywords, before any other scoring", () => {

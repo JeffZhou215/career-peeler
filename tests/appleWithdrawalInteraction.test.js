@@ -31,7 +31,8 @@ async function interactionHarness(options = {}) {
   dom.install(content);
   // The shared application fixture starts with a placeholder document. Replace
   // its late-installed, inert helper when installing this fresh loading DOM.
-  delete content.CareerPeelerAppleWithdrawalSafety;
+  // Host-side deletion can leave the old global visible inside Node's VM context.
+  vm.runInContext("delete globalThis.CareerPeelerAppleWithdrawalSafety", content);
   vm.runInContext(safetySource, content, { filename: "lib/appleWithdrawalSafety.js" });
   content.delay = ms => new Promise(resolve => dom.schedule(resolve, ms));
   // Content and worker share browser wall time. Without this, virtual page reads

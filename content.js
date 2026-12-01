@@ -1,16 +1,3 @@
-const WORD_NUMBERS = new Map([
-  ["one", 1],
-  ["two", 2],
-  ["three", 3],
-  ["four", 4],
-  ["five", 5],
-  ["six", 6],
-  ["seven", 7],
-  ["eight", 8],
-  ["nine", 9],
-  ["ten", 10]
-]);
-
 const REQUIREMENT_HEADINGS = [
   "minimum qualifications",
   "preferred qualifications",
@@ -206,8 +193,6 @@ const DOMAIN_MISMATCH_RULES = [
 ];
 
 const SENIORITY_RULES = [
-  { label: "senior title", terms: ["senior software engineer", "sr. software engineer", "senior engineer"], penalty: 6 },
-  { label: "staff/principal title", terms: ["staff engineer", "principal engineer", "lead engineer"], penalty: 10 },
   { label: "high ownership requirement", terms: ["technical lead", "leadership", "mentor junior", "architect"], penalty: 4 }
 ];
 
@@ -416,23 +401,7 @@ function sentenceMentionsRequirement(sentence) {
 }
 
 function parseYears(sentence) {
-  const years = [];
-  const numericPattern = /\b(\d{1,2})\+?\s*(?:\+?\s*)?(?:years?|yrs?)\b/gi;
-  let numericMatch = numericPattern.exec(sentence);
-
-  while (numericMatch) {
-    years.push(Number(numericMatch[1]));
-    numericMatch = numericPattern.exec(sentence);
-  }
-
-  for (const [word, value] of WORD_NUMBERS.entries()) {
-    const wordPattern = new RegExp(`\\b${word}\\+?\\s+(?:years?|yrs?)\\b`, "i");
-    if (wordPattern.test(sentence)) {
-      years.push(value);
-    }
-  }
-
-  return years;
+  return CareerPeelerApplicationSafety.experienceYearFloors(sentence);
 }
 
 function classifyMatchType(sentence) {
@@ -507,7 +476,10 @@ function extractExperienceMatches(text) {
   const matches = [];
   let sectionType = null;
 
-  for (const line of normalizeText(text).split("\n")) {
+  const lines = normalizeText(text).split("\n").map(line => line.trim()).filter(Boolean);
+  for (const [index, line] of lines.entries()) {
+    // A qualification may continue onto the next line as an alternative degree or experience path.
+    if (/^or\b/i.test(lines[index + 1] || "") || /\bor\s*[,;:]?$/i.test(lines[index - 1] || "")) continue;
     const trimmedLine = line.trim();
 
     if (!trimmedLine) {
@@ -713,32 +685,6 @@ function analyzeLocalMatch(text, noMatchKeywords = [], resumeProfileText = "") {
   };
 }
 
-function hasHardSeniorityMismatch(title) {
-  return /\b(senior|staff|principal|lead|manager)\b|\bsr\.?(?=\s|$|[-,()/])/i.test(title);
-}
-
-function isInternshipTitle(title) {
-  return /\bintern(s|ships?)?\b/i.test(title);
-}
-
-function hasBackendOrFullStackFit(matchScore) {
-  return matchScore.keywords.some((keyword) =>
-    [
-      "Backend/API Engineering",
-      "Full Stack Engineering",
-      "Event/Queue Systems",
-      "Cloud Infrastructure",
-      "C#/.NET",
-      "Angular",
-      "AWS",
-      "DynamoDB",
-      "Terraform",
-      "Microservices",
-      "SQL/Databases"
-    ].includes(keyword)
-  );
-}
-
 function normalizeUserYearsOfExperience(value) {
   const years = Number(value);
 
@@ -760,22 +706,6 @@ function classifyRole(matches, matchScore, title, userYearsOfExperience = DEFAUL
       decision: "Likely skip",
       requiredYears: maxRequiredYears,
       reason: `Matched your no-match keyword list: ${matchScore.noMatchKeywordHits.join(", ")}.`
-    };
-  }
-
-  if (hasHardSeniorityMismatch(title)) {
-    return {
-      decision: "Likely skip",
-      requiredYears: maxRequiredYears,
-      reason: `Title appears senior-level: ${title}.`
-    };
-  }
-
-  if (isInternshipTitle(title)) {
-    return {
-      decision: "Likely skip",
-      requiredYears: maxRequiredYears,
-      reason: `Title appears to be an internship: ${title}.`
     };
   }
 
@@ -812,14 +742,6 @@ function classifyRole(matches, matchScore, title, userYearsOfExperience = DEFAUL
       decision: "Likely skip",
       requiredYears: maxRequiredYears,
       reason: `Strong domain mismatch detected: ${matchScore.domainMismatches.join(", ")}.`
-    };
-  }
-
-  if (matchScore.seniorityPenalty >= 10 && matchScore.score < 14 && !hasBackendOrFullStackFit(matchScore)) {
-    return {
-      decision: "Likely skip",
-      requiredYears: maxRequiredYears,
-      reason: `Seniority mismatch detected: ${matchScore.senioritySignals.join(", ")}.`
     };
   }
 
@@ -1427,6 +1349,14 @@ async function openAppleActiveSubmissionsForInventory() {
     throw new Error("Open Apple's Your Roles page to verify active submissions.");
   }
   try { assertAppleActiveSubmittedRolesPage(); return; } catch (_) {}
+  const menuReady = () => {
+    const button = document.querySelector('button[data-autom="Submissions"]');
+    return button && isElementVisible(button) && !isActionDisabled(button);
+  };
+  await waitForCondition(() => getSessionRequiredSignal() || menuReady() ||
+    /your active submitted roles/i.test(document.body?.innerText || ""), { timeoutMs: 10000, intervalMs: 200 });
+  if (getSessionRequiredSignal()) throw new Error("Sign in to Apple Careers to open Active submissions.");
+  try { assertAppleActiveSubmittedRolesPage(); return; } catch (_) {}
   const deadline = Date.now() + 10000;
   // These menu attributes come from the supplied Apple DOM. Navigation occurs
   // only in the fresh background tab belonging to an explicit workflow.
@@ -1441,7 +1371,7 @@ async function openAppleActiveSubmissionsForInventory() {
     }
     await delay(150);
   }
-  throw new Error("Apple's Active submissions view could not be opened. The withdrawal remains unknown.");
+  throw new Error("Apple's Active submissions view could not be opened.");
 }
 
 async function collectStableAppleSubmittedHistoryInventory({ timeoutMs = 45000, notBefore = Date.now() } = {}) {
@@ -2010,6 +1940,10 @@ function readAppleSearchPagination(expectedSearchUrl) {
   const error = Array.from(document.querySelectorAll("[role='alert']")).find(element => isElementVisible(element) &&
     /\b(error|failed|failure|unavailable|unable|timed out|something went wrong|try again)\b/i.test(element.innerText || element.textContent || ""));
   if (error) throw appleSearchPaginationError(normalizeText(error.innerText || error.textContent), "search_results_failed");
+  const empty = document.querySelector("#search-no-search-results h3");
+  if (empty && isElementVisible(empty) && normalizeText(empty.textContent) === "There are no results that match your search." && !collectJobLinks().length) {
+    return { currentPage: 1, pageCount: 1, hasNextPage: false, confirmedEmpty: true };
+  }
   const pagination = document.querySelector("#search-pagnation");
   const input = pagination?.querySelector("#pagination-search-page-number");
   const total = pagination?.querySelector("[data-autom='paginationTotalPages']");
@@ -2046,7 +1980,7 @@ async function waitForVerifiedAppleSearchPage({ expectedSearchUrl, expectedPage,
       const links = collectJobLinks();
       const signature = appleSearchPageSignature(links);
       const repeated = earlierPages.has(signature);
-      if (page.currentPage === expectedPage && links.length &&
+      if (page.currentPage === expectedPage && (links.length || page.confirmedEmpty) &&
         links.every(link => /^\d+(?:-\d+)?$/.test(String(link.jobId))) && signature !== previousPageSignature && !repeated) {
         const identity = `${page.currentPage}|${page.pageCount}|${signature}`;
         stableReads = identity === lastSignature ? stableReads + 1 : 1;
@@ -2234,7 +2168,7 @@ function inferFieldCategory(label, kind) {
     return "work_authorization";
   }
 
-  if (/\b(gender|race|ethnicity|veteran|disability|voluntary|demographic)\b/.test(lower)) {
+  if (CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(lower) || /\b(voluntary|demographic)\b/.test(lower)) {
     return "voluntary_disclosure";
   }
 
@@ -2298,7 +2232,7 @@ function isOptionalApplicationQuestion(element, label) {
   if (isOptionalApplicationQuestionText(label)) {
     return true;
   }
-  if (!/\b(?:gender|race|ethnicity|veteran|disabilit(?:y|ies))\b/i.test(String(label || ""))) {
+  if (!CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(label)) {
     return false;
   }
 
@@ -3194,11 +3128,16 @@ async function clickSponsorshipAnswer(steps, applicationAnswers = {}, options = 
     : { answered: false };
 }
 
-function getSelectedWorkAnswer(container) {
+function savedBinaryOptionAnswer(value, policy) {
+  if (policy.plainBinaryOptions) return CareerPeelerApplicationSafety.plainYesNoAnswer(value);
+  return isYesAnswerText(value) ? "Yes" : isNoAnswerText(value) ? "No" : null;
+}
+
+function getSelectedWorkAnswer(container, policy) {
   const selected = [];
   for (const select of Array.from(container.querySelectorAll("select"))) {
     const option = select.options?.[select.selectedIndex];
-    if (option && !isPlaceholderOption(option)) selected.push(`${option.textContent || ""} ${option.value || ""}`);
+    if (option && !isPlaceholderOption(option)) selected.push(option.textContent || option.value || "");
   }
   for (const option of Array.from(container.querySelectorAll("input[type='radio'], input[type='checkbox'], [role='radio'], [role='checkbox'], button, [role='button']"))) {
     if (isAnswerOptionSelected(option)) selected.push(getAnswerOptionLabel(option));
@@ -3207,7 +3146,7 @@ function getSelectedWorkAnswer(container) {
     const value = normalizeText(control.value || control.innerText || "");
     if (value && !/^(?:select|choose)(?: an?)?(?: option| answer)?$/i.test(value)) selected.push(value);
   }
-  const answers = selected.map(value => isYesAnswerText(value) ? "Yes" : isNoAnswerText(value) ? "No" : "unverified");
+  const answers = selected.map(value => savedBinaryOptionAnswer(value, policy) || "unverified");
   return answers.length ? answers.every(value => value === answers[0]) ? answers[0] : "conflict" : null;
 }
 
@@ -3232,13 +3171,13 @@ async function answerSavedWorkQuestion(container, steps, applicationAnswers = {}
   const step = `Saved application answer: ${questionText}`;
   const fail = reason => {
     steps.push({ step, status: "blocked", label: reason });
-    return { answered: false, unresolvedReason: reason };
+    return { answered: false, unresolvedReason: reason, missingAnswerQuestion: policy?.missingAnswerQuestion };
   };
   if (!policy || policy.error) return fail(policy?.error || "The personal question could not be identified. Review it manually.");
   if (!["Yes", "No"].includes(policy.desiredAnswer)) return fail("This question needs its explicit saved value verified against Apple. Review it manually.");
   const mayWrite = () => getSavedApplicationQuestionText(container) === questionText &&
-    (!getSelectedWorkAnswer(container) || getSelectedWorkAnswer(container) === policy.desiredAnswer);
-  const current = getSelectedWorkAnswer(container);
+    (!getSelectedWorkAnswer(container, policy) || getSelectedWorkAnswer(container, policy) === policy.desiredAnswer);
+  const current = getSelectedWorkAnswer(container, policy);
   if (current && current !== policy.desiredAnswer) {
     return fail("Apple's existing answer conflicts with the saved setting or cannot be verified. Review it manually; it was not changed.");
   }
@@ -3246,10 +3185,10 @@ async function answerSavedWorkQuestion(container, steps, applicationAnswers = {}
     steps.push({ step, status: "verified", label: "Existing answer agrees with the explicit saved setting." });
     return { answered: true };
   }
-  const matches = value => policy.desiredAnswer === "Yes" ? isYesAnswerText(value) : isNoAnswerText(value);
+  const matches = value => savedBinaryOptionAnswer(value, policy) === policy.desiredAnswer;
   const select = Array.from(container.querySelectorAll("select")).find(element => isElementVisible(element) && !isActionDisabled(element));
   if (select) {
-    const option = Array.from(select.options).find(option => !option.disabled && matches(`${option.textContent || ""} ${option.value || ""}`));
+    const option = Array.from(select.options).find(option => !option.disabled && matches(option.textContent || option.value || ""));
     if (!option) return fail("Apple did not offer the explicit saved answer. Review this question manually.");
     await options.assertOwnership?.();
     options.assertIdentity?.();
@@ -3272,7 +3211,7 @@ async function answerSavedWorkQuestion(container, steps, applicationAnswers = {}
     option.click();
   }
   const verified = await waitForCondition(() => container.isConnected !== false &&
-    getSavedApplicationQuestionText(container) === questionText && getSelectedWorkAnswer(container) === policy.desiredAnswer);
+    getSavedApplicationQuestionText(container) === questionText && getSelectedWorkAnswer(container, policy) === policy.desiredAnswer);
   if (!verified) return fail("The explicit saved answer could not be verified on Apple. Review it manually.");
   steps.push({ step, status: "selected", label: "Explicit saved answer selected and verified." });
   return { answered: true };
@@ -3280,7 +3219,7 @@ async function answerSavedWorkQuestion(container, steps, applicationAnswers = {}
 
 function isSavedPersonalQuestion(text, profile = {}) {
   return Boolean(CareerPeelerApplicationSafety.applicationQuestionPolicy(text, profile)) ||
-    /\b(?:gender|race|ethnicity|veteran|disabilit(?:y|ies))\b/i.test(text);
+    Boolean(CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text));
 }
 
 function isHistoricalProfileDateField(element, container, label) {
@@ -3313,15 +3252,15 @@ function readSavedPersonalSelection(element, container, kind) {
 function savedAnswersAgree(selected, expected, policy) {
   if (selected.length !== expected.length || !selected.length) return false;
   if (policy && ["Yes", "No"].includes(policy.desiredAnswer)) {
-    return selected.length === 1 && (policy.desiredAnswer === "Yes" ? isYesAnswerText(selected[0]) : isNoAnswerText(selected[0]));
+    return selected.length === 1 && savedBinaryOptionAnswer(selected[0], policy) === policy.desiredAnswer;
   }
   return selected.every(value => expected.some(answer => normalizeText(answer).toLowerCase() === value.toLowerCase()));
 }
 
 async function verifySavedApplicationAnswers(steps, options = {}, { readOnlyReview = false } = {}) {
-  const fail = reason => {
+  const fail = (reason, missingAnswerQuestion) => {
     steps.push({ step: "Verify saved application answers", status: "blocked", label: reason });
-    return { unresolvedReason: reason };
+    return { unresolvedReason: reason, missingAnswerQuestion };
   };
   const records = [];
   const groups = new Set();
@@ -3408,7 +3347,7 @@ async function verifySavedApplicationAnswers(steps, options = {}, { readOnlyRevi
     const { element, container, kind, label } = record;
     const reviewText = kind === "review" ? String(element.innerText || "") : null;
     const policy = CareerPeelerApplicationSafety.applicationQuestionPolicy(label, options.applicationAnswers || {});
-    if (policy?.error) return fail(policy.error);
+    if (policy?.error) return fail(policy.error, policy.missingAnswerQuestion);
     let selected = record.selected || readSavedPersonalSelection(element, container, kind);
     let expected;
     if (policy && ["Yes", "No"].includes(policy.desiredAnswer)) {
@@ -3441,7 +3380,7 @@ async function verifySavedApplicationAnswers(steps, options = {}, { readOnlyRevi
     if (kind === "review") return fail("Apple's read-only review does not expose a verifiable answer for this personal question. Review it manually.");
     const mayWrite = () => labelIsCurrent(record) && element.isConnected !== false && container.isConnected !== false &&
       readSavedPersonalSelection(element, container, kind).every(value => policy && ["Yes", "No"].includes(policy.desiredAnswer)
-        ? (policy.desiredAnswer === "Yes" ? isYesAnswerText(value) : isNoAnswerText(value))
+        ? savedBinaryOptionAnswer(value, policy) === policy.desiredAnswer
         : expected.some(answer => normalizeText(answer).toLowerCase() === value.toLowerCase()));
     if (kind === "select") {
       await options.assertOwnership?.(); options.assertIdentity?.();
@@ -3454,7 +3393,7 @@ async function verifySavedApplicationAnswers(steps, options = {}, { readOnlyRevi
       setNativeFormValue(element, expected[0]);
     } else if (policy && ["Yes", "No"].includes(policy.desiredAnswer)) {
       const result = await answerSavedWorkQuestion(container, steps, options.applicationAnswers || {}, options);
-      if (result.unresolvedReason) return fail(result.unresolvedReason);
+      if (result.unresolvedReason) return fail(result.unresolvedReason, result.missingAnswerQuestion);
     } else if (["option_group", "custom_dropdown"].includes(kind)) {
       const offered = kind === "option_group" ? getAgentOptionControls(container) : record.customOptions || [];
       const matched = expected.map(value => offered.find(option => getAnswerOptionLabel(option).toLowerCase() === normalizeText(value).toLowerCase()));
@@ -3537,15 +3476,15 @@ function isCriminalHistoryQuestion(text) {
 }
 
 function isRaceEthnicityQuestion(text) {
-  return /\b(?:race|ethnicity|ethnic origin)\b/i.test(text || "");
+  return CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text) === "eeoRaceEthnicity";
 }
 
 function isVeteranStatusQuestion(text) {
-  return /\bveteran\b/i.test(text || "");
+  return CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text) === "eeoVeteranStatus";
 }
 
 function isDisabilityStatusQuestion(text) {
-  return /\bdisabilit(?:y|ies)\b/i.test(text || "");
+  return CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text) === "eeoDisabilityStatus";
 }
 
 function isStartDateQuestion(text) {
@@ -3629,14 +3568,14 @@ function isAnswerControlElement(element) {
 // preview feature) because that function's "experience" bucket matches on the bare word "company",
 // which would wrongly swallow a real "Why do you want to work at this company?" essay question.
 const PERSONAL_INFO_FIELD_LABEL_PATTERN =
-  /\b(first name|last name|full name|legal name|preferred name|email|e-mail|phone|mobile|telephone|address|city|state|province|zip|postal code|country|linkedin|portfolio|website|personal site|github|referral|referred by|salary|compensation|expected pay|school|university|degree|major|gpa|current employer|current company|what company|currently work|where do you work|gender|race|ethnicity|veteran|disability)\b/i;
+  /\b(first name|last name|full name|legal name|preferred name|email|e-mail|phone|mobile|telephone|address|city|state|province|zip|postal code|country|linkedin|portfolio|website|personal site|github|referral|referred by|salary|compensation|expected pay|school|university|degree|major|gpa|current employer|current company|what company|currently work|where do you work)\b/i;
 
 const ESSAY_QUESTION_LABEL_PATTERN =
-  /\?|\bwhy (?:do you want|are you interested|would you|this role|this company|this team)\b|\btell us about\b|\bdescribe a time\b|\bwhat interests you\b|\bwalk us through\b|\bwhat makes you\b/i;
+  /\?|\bwhy (?:do you want|are you interested|would you|this role|this company|this team)\b|\btell us about\b|\b(?:describe|explain)\b|\bwhat interests you\b|\bwalk us through\b|\bwhat makes you\b/i;
 
 function isEssayQuestionLabel(label) {
   const text = normalizeText(label || "");
-  return ESSAY_QUESTION_LABEL_PATTERN.test(text) && !PERSONAL_INFO_FIELD_LABEL_PATTERN.test(text);
+  return ESSAY_QUESTION_LABEL_PATTERN.test(text) && !CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text) && !PERSONAL_INFO_FIELD_LABEL_PATTERN.test(text);
 }
 
 function findOpenTextQuestionField(options = {}) {
@@ -3956,7 +3895,7 @@ async function answerQuestionnaire(steps, applicationAnswers = {}, options = {})
     options.assertIdentity?.();
     const result = await answerSavedWorkQuestion(container, steps, applicationAnswers, options);
     if (result.unresolvedReason) return { answeredAny: answeredCount > 0, requiredCount, answeredCount,
-      alreadyAppliedSignal: null, unresolvedReason: result.unresolvedReason };
+      alreadyAppliedSignal: null, unresolvedReason: result.unresolvedReason, missingAnswerQuestion: result.missingAnswerQuestion };
     if (result.answered) answeredCount += 1;
   }
 
@@ -4197,7 +4136,7 @@ function auditRequiredApplicationFields(options = {}) {
         kind === "select" ||
         kind === "custom_dropdown" ||
         kind === "open_text" ||
-        (kind === "option_group" && /\b(?:gender|race|ethnicity|veteran|disabilit(?:y|ies))\b/i.test(label))
+        (kind === "option_group" && Boolean(CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(label)))
     });
   }
 
@@ -4250,7 +4189,7 @@ function readAgentChoiceDescriptor(handled = new Set(), options = {}) {
 
   const optionGroup = findAgentOptionGroup(handled, {
     ...options,
-    questionFilter: (text) => /\b(?:gender|race|ethnicity|veteran|disabilit(?:y|ies))\b/i.test(text)
+    questionFilter: (text) => Boolean(CareerPeelerApplicationSafety.eeoProfileKeyForQuestion(text))
   });
   if (optionGroup) {
     const supportsMultiple = optionGroup.options.every((option) =>
@@ -4864,7 +4803,7 @@ async function runApplicationWorkflowStep(options = {}) {
     const readOnlyReview = Boolean(primary) && (config?.finalSubmitPattern || /^submit$/i).test(getActionLabel(primary)) &&
       !hasVisibleApplicationQuestionControls();
     const audit = await verifySavedApplicationAnswers(steps, bound, { readOnlyReview });
-    if (audit.unresolvedReason) throw Object.assign(new Error(audit.unresolvedReason), { code: "workflow_saved_answer_unresolved" });
+    if (audit.unresolvedReason) throw Object.assign(new Error(audit.unresolvedReason), { code: "workflow_saved_answer_unresolved", missingAnswerQuestion: audit.missingAnswerQuestion });
   };
   bound.assertObservationIdentity = () => assertAppleWorkflowIdentity({ ...bound,
     allowConfirmation: Boolean(bound.allowConfirmation || steps.some(step => step.step === "Submit application" && step.status === "clicked")) }, true);
@@ -4877,7 +4816,7 @@ async function runApplicationWorkflowStep(options = {}) {
     if (!/^(job_identity_|workflow_)/.test(error.code || "")) throw error;
     const unknown = bound.submitPermissionGranted || bound.submissionOutcome === "unknown" || steps.some(step => step.step === "Submit application" && step.status === "clicked");
     return buildStepResult({ clicked: false, done: false, pausedForReview: true,
-      errorType: error.code, steps, expectedJobId: String(bound.expectedJobId || ""), identityVerified: false,
+      errorType: error.code, missingAnswerQuestion: error.missingAnswerQuestion, steps, expectedJobId: String(bound.expectedJobId || ""), identityVerified: false,
       submissionOutcome: unknown ? "unknown" : bound.submissionOutcome || "not_attempted", summary: error.message });
   }
 }
@@ -5080,7 +5019,7 @@ async function runBoundApplicationWorkflowStep(options) {
   if (!isReviewAndSubmitStep) {
     const questionnaireResult = await answerQuestionnaire(steps, options.applicationAnswers, options);
     if (questionnaireResult.unresolvedReason) return buildStepResult({ clicked: false, done: false, pausedForReview: true,
-      errorType: "work_eligibility_unresolved", steps, summary: questionnaireResult.unresolvedReason });
+      errorType: "work_eligibility_unresolved", steps, missingAnswerQuestion: questionnaireResult.missingAnswerQuestion, summary: questionnaireResult.unresolvedReason });
 
     if (questionnaireResult.alreadyAppliedSignal) {
       return buildAlreadyAppliedStepResult(questionnaireResult.alreadyAppliedSignal, steps);
@@ -5097,7 +5036,7 @@ async function runBoundApplicationWorkflowStep(options) {
     const sponsorshipResult = answeredQuestionnaire ? { answered: false }
       : await clickSponsorshipAnswer(steps, options.applicationAnswers, options);
     if (sponsorshipResult.unresolvedReason) return buildStepResult({ clicked: false, done: false, pausedForReview: true,
-      errorType: "work_eligibility_unresolved", steps, summary: sponsorshipResult.unresolvedReason });
+      errorType: "work_eligibility_unresolved", steps, missingAnswerQuestion: sponsorshipResult.missingAnswerQuestion, summary: sponsorshipResult.unresolvedReason });
     answeredSponsorship = sponsorshipResult.answered;
 
     if (answeredQuestionnaire || answeredSponsorship) {
@@ -5134,7 +5073,7 @@ async function runBoundApplicationWorkflowStep(options) {
   options.assertIdentity();
   const savedAnswerAudit = await verifySavedApplicationAnswers(steps, options, { readOnlyReview: isReviewAndSubmitStep });
   if (savedAnswerAudit.unresolvedReason) return buildStepResult({ clicked: false, done: false, pausedForReview: true,
-    errorType: "saved_application_answer_unresolved", steps, summary: savedAnswerAudit.unresolvedReason });
+    errorType: "saved_application_answer_unresolved", steps, missingAnswerQuestion: savedAnswerAudit.missingAnswerQuestion, summary: savedAnswerAudit.unresolvedReason });
   const primaryActionResult = await clickPrimaryAction(siteConfig, steps, options);
 
   if (
@@ -5335,15 +5274,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     return false;
   }
-  if (message?.type === "APPLE_CAREERS_LOCAL_MATCH_POSTING") {
-    const details = message.details || {};
-    let text = [details.title, "Description", details.description, "Minimum Qualifications", details.minimumQualifications,
-      "Preferred Qualifications", details.preferredQualifications].filter(Boolean).join("\n\n");
-    for (const qualification of message.nonScoringWorkflowQualifications || []) {
-      if (typeof qualification === "string" && qualification) text = text.split(qualification).join(" ");
-    }
-    sendResponse({ ok: true, data: analyzeLocalMatch(text, [], message.resumeProfileText || "") });
-    return false;
+  if (message?.type === "APPLE_CAREERS_OPEN_ACTIVE_SUBMISSIONS") {
+    openAppleActiveSubmissionsForInventory().then(async () => {
+      const page = await waitForAppleSubmittedHistoryPage(null, null);
+      if (page.withdrawalConfirmationOpen) throw new Error("Close the open Apple withdrawal dialog before reviewing submissions.");
+      sendResponse({ ok: true });
+    }).catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
   }
   if (message?.type === "APPLE_CAREERS_GET_SUBMITTED_HISTORY_PAGE") {
     try {
@@ -5532,7 +5469,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           siteLabel: siteConfig?.label || "Unsupported site",
           url: window.location.href,
           currentPage: verified?.currentPage || getCurrentResultsPage(),
-          ...(verified ? { pageCount: verified.pageCount, paginationVerified: true } : {}),
+          ...(verified ? { pageCount: verified.pageCount, paginationVerified: true, confirmedEmpty: verified.confirmedEmpty === true } : {}),
           currentJob,
           links,
           listStats: getJobListStats(links),

@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 
-let server, List, Activity, BatchReview, source, rankingSource;
+let server, List, Activity, BatchReview, source, rankingSource, normalizeApplicationQuestionKey;
 const ids = ['200000101-0836', '200000102-9999'];
 const failure = jobId => ({ jobId, title: `Engineer ${jobId}`, url: `https://jobs.apple.com/en-us/details/${jobId}/engineer`,
   status: 'needs_review', submissionOutcomeUnknown: false, canReturnToQueue: true,
@@ -17,6 +17,7 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
   ({ ApplicationFailureList: List, AppleActivity: Activity } = await server.ssrLoadModule('/src/sidepanel/components/AppleActivity.jsx'));
   ({ ApplicationBatchReview: BatchReview } = await server.ssrLoadModule('/src/sidepanel/components/RankedJobsSection.jsx'));
+  ({ normalizeApplicationQuestionKey } = await server.ssrLoadModule('/src/sidepanel/lib/profile.js'));
   source = await readFile(new URL('../src/sidepanel/components/AppleActivity.jsx', import.meta.url), 'utf8');
   rankingSource = await readFile(new URL('../src/sidepanel/components/RankedJobsSection.jsx', import.meta.url), 'utf8');
 });
@@ -61,6 +62,15 @@ test('unknown outcomes remain visibly blocked even after inventory absence was r
   assert.match(html, /Outcome Unknown/); assert.match(html, /Check Job Status/);
   assert.match(html, /type="checkbox"[^>]*disabled=""/);
   assert.doesNotMatch(html, /Review &amp; Retry/);
+});
+
+test('a missing yes/no question starts unanswered and is shown only for a retryable role', () => {
+  const job = { ...failure(ids[0]), missingAnswerQuestion: 'Can you work weekends?' };
+  const html = render({ failures: [job], onSaveAnswer() {} });
+  assert.match(html, /Can you work weekends\?/);
+  assert.match(html, /<option value="" selected="">Choose your answer/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Save &amp; review retry/);
+  assert.doesNotMatch(render({ failures: [{ ...job, submissionOutcomeUnknown: true }], onSaveAnswer() {} }), /Save &amp; review retry/);
 });
 
 test('blocked and retryable rows have separate counts and explain disabled selection', () => {
@@ -263,7 +273,7 @@ test('Activity refresh removes resolved and newly blocked roles from the selecte
 function handlerHarness(options = {}) {
   const messages = [], reviews = [], statuses = [];
   const state = { selected: [...ids], error: '', rows: {}, busy: false };
-  const sandbox = { selectedIds: [...ids], busyRef: { current: false }, view: { running: false },
+  const sandbox = { selectedIds: [...ids], busyRef: { current: false }, view: { running: false }, normalizeApplicationQuestionKey,
     setBusy: value => { state.busy = value; }, setError: value => { state.error = value; },
     setRowFeedback: value => { state.rows = typeof value === 'function' ? value(state.rows) : value; },
     setSelectedIds: update => { state.selected = update(state.selected); },
@@ -293,6 +303,27 @@ test('individual retry requests the existing one-role review only after successf
   const h = handlerHarness(); await h.sandbox.returnJobs([ids[0]], true);
   assert.deepEqual(h.reviews, [ids[0]]);
   assert.ok(!h.messages.some(m => /APPLY_JOB_QUEUE|APPLY_CURRENT_ROLE/.test(m.type)));
+});
+
+test('saving the exact answer preserves other answers and only prepares the intended retry', async () => {
+  let profile = { applicationQuestionAnswers: { 'can you travel?': 'yes' } };
+  const h = handlerHarness({ save: async update => (profile = { ...profile, ...update }) });
+  await h.sandbox.returnJobs([ids[0]], true, { question: ' Can you   work weekends? ', value: 'no' });
+  assert.deepEqual({ ...profile.applicationQuestionAnswers }, { 'can you travel?': 'yes', 'can you work weekends?': 'no' });
+  assert.equal(h.messages[0].userProfile, profile);
+  assert.deepEqual(h.messages.map(message => message.type), ['APPLE_CAREERS_RETURN_APPLICATIONS_TO_QUEUE']);
+  assert.deepEqual(h.reviews, [ids[0]]);
+});
+
+test('a failed answer save cannot requeue a role or start a retry', async () => {
+  const h = handlerHarness({ save: async update => {
+    if (update) throw new Error('Storage full');
+    return { applicationQuestionAnswers: {} };
+  } });
+  await h.sandbox.returnJobs([ids[0]], true, { question: 'Can you travel?', value: 'yes' });
+  assert.match(h.state.error, /Storage full/);
+  assert.equal(h.messages.length, 0);
+  assert.equal(h.reviews.length, 0);
 });
 
 test('partial requeue preserves blocked selections and their individual reasons', async () => {

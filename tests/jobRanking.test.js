@@ -278,7 +278,6 @@ function workerHarness(options = {}) {
         if (mocks.onStatus) return mocks.onStatus(message.expectedJobId, status, tabId);
         return { ok: true, data: status };
       }
-      if (message.type === "APPLE_CAREERS_LOCAL_MATCH_POSTING") return { ok: true, data: { score: 90 } };
       throw new Error(`Unexpected message ${message.type}`);
     },
     fetchAppleSubmittedRoleDetails: async (links, options = {}) => {
@@ -295,7 +294,7 @@ function workerHarness(options = {}) {
       assert.ok(calls.capacityReads.length, "every application requires a fresh full inventory read");
       assert.equal(store.appleJobRanking.capacitySnapshot.complete, true);
       const persisted = store.appleJobRanking;
-      assert.equal(persisted.jobs[ranking.idOf(options.jobContext.jobId)].queueStatus, "applying");
+      assert.equal(persisted.jobs[options.jobContext.jobId].queueStatus, "applying");
       assert.ok(persisted.reservations.some((role) => role.jobId === options.jobContext.jobId));
       calls.applied.push(options.jobContext.jobId);
       calls.browserEvents.push(`apply:${options.jobContext.jobId}`);
@@ -363,11 +362,11 @@ test('a scan does not transfer a posting exclusion to another full-ID variant', 
   const h = workerHarness();
   const prior = h.queuedJob('100-0836', 99), next = h.queuedJob('100-9999', 90);
   prior.submissionQueueExclusion = { jobId: prior.jobId, state: 'unavailable', checkedAt: 100, url: prior.url };
-  h.store.appleJobRanking = { jobs: { '100': prior }, applicationFailures: {}, searches: {}, reservations: [] };
+  h.store.appleJobRanking = { jobs: { [prior.jobId]: prior }, applicationFailures: {}, searches: {}, reservations: [] };
   h.mocks.pages = [{ links: [next], hasNextPage: false }];
   await h.api.runAppleJobRanking({ searchUrl: 'https://jobs.apple.com/en-us/search', sourceTabId: 1 }, profile);
-  assert.equal(h.store.appleJobRanking.jobs['100'].jobId, next.jobId);
-  assert.equal(h.store.appleJobRanking.jobs['100'].submissionQueueExclusion, undefined);
+  assert.equal(h.store.appleJobRanking.jobs[next.jobId].jobId, next.jobId);
+  assert.equal(h.store.appleJobRanking.jobs[next.jobId].submissionQueueExclusion, undefined);
   assert.equal(h.calls.scored, 1);
 });
 
@@ -380,7 +379,7 @@ test('ranking requires exact-ID details and retains the original full-ID search 
   h.mocks.detailTransform = bound => ({ ...bound,
     url: `https://jobs.apple.com/en-us/details/${jobId}/a-different-but-valid-detail-slug?team=MLAI` });
   await h.api.runAppleJobRanking({ searchUrl: 'https://jobs.apple.com/en-us/search?team=MLAI', sourceTabId: 1 }, profile);
-  const saved = h.store.appleJobRanking.jobs[ranking.idOf(jobId)];
+  const saved = h.store.appleJobRanking.jobs[jobId];
   assert.equal(saved.jobId, jobId);
   assert.equal(saved.url, link.url, 'detail-cache navigation must not overwrite the observed search link');
   assert.equal(saved.score, 90);
@@ -400,7 +399,7 @@ test('wrong-location details cannot score, queue, or automatically apply the rev
       ...(mismatch !== 'jobId' ? { url: bound.url.replace(jobId, siblingId) } : {}) });
     await h.api.runAppleJobRanking({ searchUrl: 'https://jobs.apple.com/en-us/search', sourceTabId: 1,
       autoApply: true }, profile);
-    const saved = h.store.appleJobRanking.jobs[ranking.idOf(jobId)];
+    const saved = h.store.appleJobRanking.jobs[jobId];
     assert.equal(saved.jobId, jobId, mismatch);
     assert.equal(saved.url, link.url, mismatch);
     assert.equal(saved.score, null, mismatch);
@@ -415,10 +414,11 @@ test('another location discovered for the same base ID never inherits the previo
   const h = workerHarness();
   const prior = h.queuedJob('200685673-0836', 99);
   const discovered = h.queuedJob('200685673-0157', 90);
-  h.store.appleJobRanking = { jobs: { '200685673': prior }, applicationFailures: {}, searches: {}, reservations: [] };
+  h.store.appleJobRanking = { jobs: { [prior.jobId]: prior }, applicationFailures: {}, searches: {}, reservations: [] };
   h.mocks.pages = [{ links: [{ jobId: discovered.jobId, title: discovered.title, url: discovered.url }], hasNextPage: false }];
   await h.api.runAppleJobRanking({ searchUrl: 'https://jobs.apple.com/en-us/search', sourceTabId: 1 }, profile);
-  const saved = h.store.appleJobRanking.jobs['200685673'];
+  const saved = h.store.appleJobRanking.jobs[discovered.jobId];
+  assert.equal(h.store.appleJobRanking.jobs[prior.jobId].queueStatus, 'queued');
   assert.equal(saved.jobId, discovered.jobId);
   assert.equal(saved.url, discovered.url);
   assert.equal(saved.queueStatus, 'available');
@@ -467,13 +467,13 @@ test("temporary rate limits have bounded retries, while long requested waits pau
   assert.equal(h.calls.scored, 4, "do not retry before a long Retry-After delay has elapsed");
 });
 
-test("the scorer rejects seniority and required experience before spending API credits", async () => {
+test("the scorer assesses the whole résumé for senior titles and alternative experience requirements", async () => {
   const h = workerHarness();
   const senior = await h.api.scoreAppleRankingPosting({ ...details, title: "Senior Software Engineer" }, profile, {});
   const yoe = await h.api.scoreAppleRankingPosting({ ...details, requiredExperience: [{ years: 3 }] }, profile, {});
-  assert.equal(senior.eligible, false);
-  assert.equal(yoe.eligible, false);
-  assert.equal(h.calls.scored, 0);
+  assert.equal(senior.score, 90);
+  assert.equal(yoe.score, 90);
+  assert.equal(h.calls.scored, 2);
 });
 
 test("49 active submissions permits exactly one highest-ranked application, leaving the rest queued", async () => {
@@ -490,7 +490,7 @@ test("49 active submissions permits exactly one highest-ranked application, leav
 function selectedQueuePreflightFixture() {
   const h = workerHarness();
   const ids = ['200685673-0836', '200667649-3956'];
-  h.store.appleJobRanking = { jobs: Object.fromEntries(ids.map((id, index) => [ranking.idOf(id), h.queuedJob(id, 95 - index)])),
+  h.store.appleJobRanking = { jobs: Object.fromEntries(ids.map((id, index) => [id, h.queuedJob(id, 95 - index)])),
     searches: {}, applicationFailures: {}, reservations: [] };
   const run = { sourceTabId: 1, selectedJobIds: new Set(ids) };
   return { ...h, ids, run, apply: () => h.api.runAppleJobQueue(run, profile) };
@@ -506,7 +506,7 @@ test('a selected batch of Submitted pages is excluded without inventory, descrip
   assert.equal(h.calls.descriptionReads.length, 0);
   assert.deepEqual([...new Set(h.calls.statusReads)].sort(), [...h.ids].sort());
   for (const id of h.ids) {
-    const saved = h.store.appleJobRanking.jobs[ranking.idOf(id)];
+    const saved = h.store.appleJobRanking.jobs[id];
     assert.equal(saved.queueStatus, 'page_submitted');
     assert.equal(saved.submissionQueueExclusion.state, 'submitted');
     assert.equal(saved.submissionQueueExclusion.jobId, id);
@@ -526,7 +526,7 @@ test('a selected batch of verified removed pages is excluded without inventory o
   assert.equal(h.calls.capacityReads.length, 0);
   assert.equal(h.calls.descriptionReads.length, 0);
   for (const id of h.ids) {
-    const saved = h.store.appleJobRanking.jobs[ranking.idOf(id)];
+    const saved = h.store.appleJobRanking.jobs[id];
     assert.equal(saved.queueStatus, 'unavailable');
     assert.equal(saved.submissionQueueExclusion.state, 'unavailable');
   }
@@ -540,7 +540,7 @@ test('mixed Submitted and applicable jobs use one fresh capacity read before app
   await h.apply();
   assert.deepEqual(h.calls.applied, [h.ids[1]]);
   assert.equal(h.calls.capacityReads.length, 1);
-  assert.equal(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])].queueStatus, 'page_submitted');
+  assert.equal(h.store.appleJobRanking.jobs[h.ids[0]].queueStatus, 'page_submitted');
   assert.equal(h.calls.descriptionReads.includes(h.ids[0]), false);
   const capacityIndex = h.calls.browserEvents.indexOf('capacity');
   assert.ok(capacityIndex > h.calls.browserEvents.indexOf(`status:${h.ids[0]}`));
@@ -557,11 +557,11 @@ test('a changed cached posting cannot mask direct Submitted status or require re
   h.mocks.status = { alreadySubmitted: true, canApply: false };
   h.mocks.live = { ...details, description: 'A changed role description that differs from its saved assessment.' };
   await h.apply();
-  assert.equal(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])].queueStatus, 'page_submitted');
+  assert.equal(h.store.appleJobRanking.jobs[h.ids[0]].queueStatus, 'page_submitted');
   assert.equal(h.calls.descriptionReads.length, 0);
   assert.equal(h.calls.capacityReads.length, 0);
   assert.equal(h.calls.scored, 0);
-  assert.equal(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[1])].queueStatus, 'queued');
+  assert.equal(h.store.appleJobRanking.jobs[h.ids[1]].queueStatus, 'queued');
   assert.equal(h.calls.statusReads.includes(h.ids[1]), false, 'unselected queued roles are not inspected');
 });
 
@@ -580,7 +580,7 @@ for (const [name, status] of [
   assert.equal(h.calls.applied.length, 0);
   assert.equal(h.calls.capacityReads.length, 0);
   for (const id of h.ids) {
-    const saved = h.store.appleJobRanking.jobs[ranking.idOf(id)];
+    const saved = h.store.appleJobRanking.jobs[id];
     assert.equal(saved.submissionQueueExclusion, undefined);
     assert.ok(!['submitted', 'page_submitted', 'unavailable'].includes(saved.queueStatus));
   }
@@ -592,7 +592,7 @@ test('stopping during selected-job preflight prevents capacity navigation and ap
   await h.apply();
   assert.equal(h.calls.capacityReads.length, 0);
   assert.equal(h.calls.applied.length, 0);
-  assert.ok(h.ids.every(id => h.store.appleJobRanking.jobs[ranking.idOf(id)].queueStatus === 'queued'));
+  assert.ok(h.ids.every(id => h.store.appleJobRanking.jobs[id].queueStatus === 'queued'));
 });
 
 test('incomplete capacity inventory after successful preflight cannot start applications', async () => {
@@ -614,7 +614,7 @@ test('fresh inventory presence cannot be ignored because an earlier job-page che
   assert.equal(h.calls.applied.includes(h.ids[0]), false,
     'an active inventory record must prevent starting another application for the same exact role');
   assert.equal(h.calls.capacityReads.length, 1);
-  assert.notEqual(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])].queueStatus, 'submitted',
+  assert.notEqual(h.store.appleJobRanking.jobs[h.ids[0]].queueStatus, 'submitted',
     'contradictory page status and inventory must not fabricate an exact-role submission receipt');
   assert.notEqual(h.store.appleApplicationWorkflow?.jobs?.[h.ids[0]]?.submissionOutcome, 'confirmed');
 });
@@ -624,7 +624,7 @@ test('direct job-page preflight cannot bypass a selected role with a previous un
   const id = h.ids[0];
   h.run.selectedJobIds = new Set([id]);
   h.store.appleApplicationWorkflow = { id: 'prior-unknown-owner', status: 'paused', reconciliationRequired: false,
-    jobs: { [id]: { ...h.store.appleJobRanking.jobs[ranking.idOf(id)], state: 'uncertain', submissionOutcome: 'unknown',
+    jobs: { [id]: { ...h.store.appleJobRanking.jobs[id], state: 'uncertain', submissionOutcome: 'unknown',
       submissionAttemptCount: 1, submitIntentAt: 100, submitAuthorizedStep: 'old-step' } } };
   h.store.appleJobRanking.reservations = [{ jobId: id, startedAt: 100 }];
   const before = structuredClone(h.store.appleApplicationWorkflow);
@@ -646,7 +646,7 @@ for (const unavailable of [false, true]) test(`a role becoming ${unavailable ? '
   assert.equal(h.calls.capacityReads.length, 1);
   assert.equal(h.calls.applied.length, 0);
   assert.ok(h.calls.descriptionReads.length <= 1, 'a changed final status does not trigger another description read');
-  assert.equal(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])].queueStatus, unavailable ? 'unavailable' : 'page_submitted');
+  assert.equal(h.store.appleJobRanking.jobs[h.ids[0]].queueStatus, unavailable ? 'unavailable' : 'page_submitted');
 });
 
 for (const unavailable of [false, true]) test(`queue closes its final ${unavailable ? 'removed' : 'Submitted'} preflight tab`, async () => {
@@ -668,7 +668,7 @@ test('zero available capacity closes the agent-owned detail tab without invoking
   assert.equal(h.calls.applied.length, 0);
   assert.equal(h.calls.activeTabs.length, 1);
   assert.ok(h.calls.removed.includes(h.calls.activeTabs[0].id));
-  assert.equal(h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])].queueStatus, 'queued');
+  assert.equal(h.store.appleJobRanking.jobs[h.ids[0]].queueStatus, 'queued');
 });
 
 for (const stopped of [false, true]) test(`${stopped ? 'cancellation' : 'status error'} before form invocation closes only the agent preflight tab`, async () => {
@@ -686,7 +686,7 @@ for (const stopped of [false, true]) test(`${stopped ? 'cancellation' : 'status 
 
 test('the current-role user tab is preserved when its status is already Submitted', async () => {
   const h = selectedQueuePreflightFixture();
-  const current = h.store.appleJobRanking.jobs[ranking.idOf(h.ids[0])];
+  const current = h.store.appleJobRanking.jobs[h.ids[0]];
   h.setSearchUrl(current.url);
   h.mocks.currentJobUrl = current.url;
   h.sandbox.ownedWorkflowTabIds.add(1);
@@ -821,6 +821,20 @@ test("a changed posting is not submitted using an old score", async () => {
   assert.equal(h.calls.applied.length, 0);
   assert.equal(h.store.appleJobRanking.jobs["100"].eligible, false);
   assert.equal(h.store.appleJobRanking.jobs["100"].queueStatus, "needs_review");
+});
+
+test("reviewing top matches picks one visible location per role and conflicting explicit choices leave the queue intact", async () => {
+  const h = workerHarness();
+  const jobs = [["100-01", 86], ["101-01", 82], ["100-02", 93]].map(([id, score]) =>
+    ({ ...h.queuedJob(id, score), queueStatus: "available" }));
+  h.store.appleJobRanking = { jobs: Object.fromEntries(jobs.map(job => [job.jobId, job])), searches: {}, reservations: [] };
+  const conflicting = await h.api.queueTopAppleJobs(profile, 3, ["100-01", "100-02"]);
+  assert.equal(conflicting.ok, false);
+  assert.match(conflicting.error, /one location/);
+  assert.ok(Object.values(h.store.appleJobRanking.jobs).every(job => job.queueStatus === "available"));
+  const top = await h.api.queueTopAppleJobs(profile, 3, [], jobs.map(job => job.jobId));
+  assert.deepEqual([...top.queuedIds], ["100-02", "101-01"]);
+  assert.equal(h.store.appleJobRanking.jobs["100-01"].queueStatus, "available");
 });
 
 test("the queue requires a live count and makes no submission at 50 or after sign-out", async () => {
@@ -1377,7 +1391,7 @@ test("duplicate exact job IDs across pages and scans yield one observation and o
 test("changing a job suffix cannot reuse the previous identity or inherit its queued permission", async () => {
   const h = workerHarness();
   await scanFixture(h, ["200123456-0836"]);
-  h.store.appleJobRanking.jobs["200123456"].queueStatus = "queued";
+  h.store.appleJobRanking.jobs["200123456-0836"].queueStatus = "queued";
   await scanFixture(h, ["200123456-9999"], { autoApply: true });
   assert.equal(h.calls.scored, 2);
   assert.deepEqual(h.calls.applied, ["200123456-9999"]);
@@ -1531,4 +1545,42 @@ test("explicit Auto Apply refuses unknown capacity even when a cached count says
   assert.equal(h.calls.capacityReads.length, 1);
   assert.deepEqual(h.calls.applied, []);
   assert.equal(h.store.appleJobRanking.capacitySnapshot.inventoryState, "unknown");
+});
+
+test("the strongest full posting survives a weak sibling location in either search order", async () => {
+  const strong = "200000199-0836", weak = "200000199-0157";
+  for (const ids of [[strong, weak], [weak, strong]]) {
+    const h = workerHarness();
+    h.mocks.detailTransform = (posting, link) => link.jobId !== weak ? posting : {
+      ...posting, minimumQualificationItems: ["Experience designing optical systems."]
+    };
+    await scanFixture(h, ids, { autoApply: true });
+    assert.deepEqual(h.calls.applied, [strong]);
+    const state = h.store.appleJobRanking, scan = Object.values(state.searches)[0];
+    assert.equal(scan.jobsRead, 2);
+    assert.equal(state.jobs[strong].eligible, true);
+    assert.equal(state.jobs[weak].eligible, false);
+    assert.equal(state.jobs[weak].queueStatus, "available");
+  }
+});
+
+test("only an explicitly verified empty search completes with zero applications", async () => {
+  for (const confirmedEmpty of [false, true]) {
+    const h = workerHarness();
+    h.mocks.pages = [{ links: [], hasNextPage: false, confirmedEmpty }];
+    await h.api.runAppleJobRanking({ sourceTabId: 1, searchUrl: "https://jobs.apple.com/en-us/search", autoApply: true }, profile);
+    assert.equal(Object.values(h.store.appleJobRanking.searches)[0].complete, confirmedEmpty);
+    assert.equal(h.calls.applied.length, 0);
+  }
+});
+
+test("a fresh filtered scan cannot requeue an application awaiting the customer’s saved answer", async () => {
+  const h = workerHarness(), id = "200000015-0836";
+  const question = "Are you authorized to work in the United States?";
+  h.mocks.workflow = { ok: false, error: "Answer required", data: { errorType: "work_eligibility_unresolved", missingAnswerQuestion: question, submissionAttempted: false, submissionOutcomeUnknown: false } };
+  await scanFixture(h, [id], { autoApply: true });
+  assert.equal(h.store.appleJobRanking.applicationFailures[id].missingAnswerQuestion, question);
+  await scanFixture(h, [id], { autoApply: true });
+  assert.deepEqual(h.calls.applied, [id]);
+  assert.equal(h.store.appleJobRanking.jobs[id].queueStatus, "needs_review");
 });

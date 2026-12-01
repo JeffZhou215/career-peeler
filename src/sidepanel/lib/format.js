@@ -48,6 +48,14 @@ export async function getActiveTab() {
   return tab;
 }
 
+export async function openSubmissionsForReview() {
+  const tab = await getActiveTab();
+  if (!tab?.id) throw new Error("Open a browser tab before reviewing Apple submissions.");
+  const result = await chrome.runtime.sendMessage({ type: "APPLE_CAREERS_OPEN_SUBMISSIONS_FOR_REVIEW", tabId: tab.id });
+  if (!result?.ok || !Number.isInteger(result.data?.id)) throw new Error(result?.error || "Could not open your active submissions.");
+  return result.data;
+}
+
 export async function sendMessageWithFallback(tabId, message) {
   try {
     return await chrome.tabs.sendMessage(tabId, message);

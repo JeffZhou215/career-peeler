@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { fingerprintText, hasLlmProviderConfigured, isApiKeyValidated } from "../lib/profile";
+import { fingerprintText } from "../lib/profile";
 
 async function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -48,6 +48,7 @@ export function useResumeExtraction({ profile, save }) {
         setExtractionStatus("done");
         return profileRef.current;
       } catch (error) {
+        if (profileRef.current.resumeFileDataUrl !== currentProfile.resumeFileDataUrl) return null;
         setExtractionStatus("error");
         setExtractionError(error.message || "Could not parse the PDF text.");
         return null;
@@ -57,13 +58,13 @@ export function useResumeExtraction({ profile, save }) {
     try { return await operation; } finally { parseRequests.current.delete(fingerprint); }
   }
 
-  async function extractProfile(currentProfile) {
+  async function extractProfile(currentProfile, { textAlreadyChecked = false } = {}) {
     if (!currentProfile.resumeFileDataUrl) {
       return;
     }
 
     const originalProfile = currentProfile;
-    currentProfile = await parseSavedResume(currentProfile);
+    if (!textAlreadyChecked) currentProfile = await parseSavedResume(currentProfile);
     if (!currentProfile) {
       if (profileRef.current.resumeFileDataUrl !== originalProfile.resumeFileDataUrl) return;
       currentProfile = profileRef.current;
@@ -156,16 +157,7 @@ export function useResumeExtraction({ profile, save }) {
     setExtractionStatus("idle");
     setExtractionError(null);
 
-    const selectedPdf = savedProfile.resumeFileDataUrl;
-    savedProfile = await parseSavedResume(savedProfile) || profileRef.current;
-    if (savedProfile.resumeFileDataUrl !== selectedPdf) return;
-
-    // Only attempt automatically once there's a usable, VALIDATED provider -- a key that's merely
-    // present but never tested (or known invalid) must not be silently retried every time a resume is
-    // uploaded (see CandidateProfileSection's gating message for what the user sees instead).
-    if (hasLlmProviderConfigured(savedProfile) && isApiKeyValidated(savedProfile)) {
-      await extractProfile(savedProfile);
-    }
+    await parseSavedResume(savedProfile);
   }
 
   return { extractionStatus, extractionError, resumeFileError, handleResumeFileChange, extractProfile, parseSavedResume };

@@ -140,6 +140,15 @@ test("getYoeHardSkip and applyRequiredYoeHardSkip take userProfile as an explici
   assert.equal(guarded.decision, "Likely skip");
 });
 
+test("cached upper bounds and alternative experience paths cannot veto a reviewed role", () => {
+  const profile = { userYearsOfExperience: 3 };
+  for (const sentence of ["3-5 years of software experience", "Bachelors with 5 years or Masters with 2 years experience"]) {
+    assert.equal(getYoeHardSkip({ requiredYears: 5, matches: [{ type: "required", years: [5], sentence }] }, profile), null);
+  }
+  assert.equal(getYoeHardSkip({ requiredYears: 5, matches: [{ type: "required", years: [5], sentence: "At least 5 years of software experience" }] }, profile).requiredYears, 5);
+  assert.equal(getYoeHardSkip({ requiredYears: 8, matches: [{ type: "preferred", years: [2], sentence: "2 years of SQL preferred" }] }, profile).requiredYears, 8);
+});
+
 test("normalizeUserProfile defaults, trims, and enum-whitelists the generic autofill fields", () => {
   const defaults = normalizeUserProfile({});
   assert.equal(defaults.firstName, "");
@@ -484,7 +493,7 @@ asyncTest("resolveApplicationQuestion uses bounded web search only for open-text
         options: [],
         fieldKind: "textarea",
         job: { title: "Backend Engineer", siteLabel: "Example Startup" },
-        userProfile: { llmEnabled: true, llmApiKey: "sk-test", resumeText: "Built distributed systems." }
+        userProfile: { llmEnabled: true, llmModel: "gpt-5.5", llmApiKey: "sk-test", resumeText: "Built distributed systems." }
       });
 
       assert.equal(result.ok, true);
@@ -496,6 +505,24 @@ asyncTest("resolveApplicationQuestion uses bounded web search only for open-text
       assert.equal(countWords(result.data.value), 12);
     }
   );
+});
+
+asyncTest("a race-condition essay uses the selected matching model without requesting a second model", async () => {
+  const calls = [];
+  await withStubbedFetch(async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    return jsonFetchResponse({ action: "answer_text", value: "I traced concurrent access to shared state.", reason: "Resume evidence" })();
+  }, async () => {
+    const result = await resolveApplicationQuestion({
+      questionText: "Describe how you diagnosed a race condition in a multithreaded service.", options: [], fieldKind: "textarea",
+      userProfile: { llmEnabled: true, llmApiKey: "test", llmModel: "gpt-4o", resumeText: "Traced concurrent access to shared state." }
+    });
+    assert.equal(result.data?.action, "answer_text");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /chat\/completions$/);
+    assert.equal(calls[0].body.model, "gpt-4o");
+    assert.equal(calls[0].body.tools, undefined);
+  });
 });
 
 asyncTest("unknown radio/button groups do not invoke the question agent", async () => {
@@ -1094,12 +1121,12 @@ test("isLocalHardSkip only treats genuine hard-disqualifiers as grounds to skip 
     false
   );
 
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears senior-level: Senior Engineer." }), true);
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears staff-level: Staff Engineer." }), true);
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears principal-level: Principal Engineer." }), true);
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears lead-level: Lead Engineer." }), true);
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears manager-level: Engineering Manager." }), true);
-  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears to be an internship: SWE Intern." }), true);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears senior-level: Senior Engineer." }), false);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears staff-level: Staff Engineer." }), false);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears principal-level: Principal Engineer." }), false);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears lead-level: Lead Engineer." }), false);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears manager-level: Engineering Manager." }), false);
+  assert.equal(isLocalHardSkip({ decision: "Likely skip", reason: "Title appears to be an internship: SWE Intern." }), false);
   assert.equal(
     isLocalHardSkip({ decision: "Likely skip", reason: "Matched your no-match keyword list: iOS." }),
     true

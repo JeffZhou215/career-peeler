@@ -12,7 +12,7 @@ const resumeFileDataUrl = "data:application/pdf;base64,offline-fixture";
 const profile = core.normalizeUserProfile({ resumeText, resumeFileDataUrl,
   resumeTextFingerprint: core.fingerprintText(resumeFileDataUrl), userYearsOfExperience: 1.5,
   llmEnabled: true, llmApiKey: "sk-offline", llmModel: "gpt-4o", llmApiKeyValidationStatus: "valid",
-  llmApiKeyValidatedFingerprint: core.fingerprintText("sk-offline"), autoApplyConsent: true,
+  llmApiKeyValidatedFingerprint: core.fingerprintText("sk-offline"),
   workAuthorized: "yes", requiresSponsorship: "no", eeoGender: "male", eeoRaceEthnicity: ["asian"],
   eeoVeteranStatus: "not_protected_veteran", eeoDisabilityStatus: "no_current_or_past" });
 const details = { title: "Software Engineer", description: "Build Python backend APIs.",
@@ -90,7 +90,7 @@ async function fixture(options = {}) {
   });
   await h.ready;
   const signature = h.sandbox.appleRankingProfileSignature(profile);
-  h.data.appleJobRanking = { jobs: Object.fromEntries(ids.map((id, index) => [ranking.idOf(id), {
+  h.data.appleJobRanking = { jobs: Object.fromEntries(ids.map((id, index) => [id, {
     jobId: id, title: `Engineer ${index + 1}`, url: `https://jobs.apple.com/en-us/details/${id}/engineer`,
     score: 95 - index, eligible: true, queueStatus: "queued", profileSignature: signature,
     postingSignature: core.fingerprintText(JSON.stringify(ranking.postingInput(details)))
@@ -111,7 +111,7 @@ async function fixture(options = {}) {
     assert.deepEqual([...prepared.data.jobs.map(job => job.jobId)], selectedIds);
     const started = await h.sandbox.dispatch({ type: "APPLE_CAREERS_APPLY_JOB_QUEUE", userProfile: profile,
       tab: sourceTab, selectedIds: prepared.data.jobs.map(job => String(job.jobId)),
-      batchToken: prepared.data.batchToken, reviewAcknowledgement: prepared.data.reviewToken });
+      confirmedBatchToken: prepared.data.batchToken, reviewAcknowledgement: prepared.data.reviewToken });
     assert.equal(started.ok, true, started.error);
     return prepared;
   };
@@ -119,7 +119,7 @@ async function fixture(options = {}) {
 }
 
 async function interruptedSession(h, { jobId = ids[2], state = "in_progress", cancelled = false } = {}) {
-  const job = h.data.appleJobRanking.jobs[ranking.idOf(jobId)];
+  const job = h.data.appleJobRanking.jobs[jobId];
   const sessionId = await h.sandbox.claimAppleApplicationSession([job], {
     sourceTabId: sourceTab.id, sourceWindowId: sourceTab.windowId });
   const workflowTab = { id: 7, windowId: 1, status: "complete", active: false,
@@ -138,21 +138,75 @@ async function interruptedSession(h, { jobId = ids[2], state = "in_progress", ca
   return sessionId;
 }
 
+test("manual batch and automatic scan each require their own confirmation even with legacy consent saved", async () => {
+  const h = await fixture();
+  const prepared = await h.prepare();
+  assert.equal(prepared.ok, true, prepared.error);
+  const userProfile = { ...profile, autoApplyConsent: true };
+  const application = { type: "APPLE_CAREERS_APPLY_JOB_QUEUE", userProfile, tab: sourceTab,
+    selectedIds: ids.slice(0, 2), reviewAcknowledgement: prepared.data.reviewToken };
+  const legacy = await h.sandbox.dispatch({ ...application, batchToken: prepared.data.batchToken, confirmAutomaticScan: true });
+  assert.equal(legacy.ok, false);
+  assert.match(legacy.error, /this reviewed batch/);
+  const wrongBatch = await h.sandbox.dispatch({ ...application, confirmedBatchToken: "different-batch" });
+  assert.equal(wrongBatch.ok, false);
+  assert.match(wrongBatch.error, /batch or its assessment changed/);
+  assert.equal(h.data.appleApplicationWorkflow?.id, undefined);
+  assert.equal(h.stages.size, 0);
+
+  const tab = { ...sourceTab, url: "https://jobs.apple.com/en-us/search?team=software" };
+  const scan = { type: "APPLE_CAREERS_START_JOB_RANKING", userProfile, tab, autoApply: true };
+  for (const resume of [true, false]) {
+    const result = await h.sandbox.dispatch({ ...scan, resume, confirmedBatchToken: prepared.data.batchToken });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /this scan/);
+  }
+  let started;
+  h.sandbox.runAppleJobRanking = async run => { started = run; };
+  const fromPage = await h.sandbox.dispatch({ ...scan, confirmAutomaticScan: true }, { tab });
+  assert.equal(fromPage.ok, false);
+  assert.match(fromPage.error, /extension panel/);
+  const invalidProfile = await h.sandbox.dispatch({ ...scan, confirmAutomaticScan: true, userProfile: { ...profile, resumeFileDataUrl: "" } });
+  assert.equal(invalidProfile.ok, false);
+  assert.match(invalidProfile.error, /Upload a PDF/);
+  assert.equal(started, undefined);
+  const allowed = await h.sandbox.dispatch({ ...scan, confirmAutomaticScan: true, userProfile: profile });
+  assert.equal(allowed.ok, true, allowed.error);
+  assert.equal(started.autoApply, true);
+});
+
+test("a single-role approval is independent of scan consent and covers only the reviewed posting", async () => {
+  const h = await fixture();
+  h.tabs[0].url = h.data.appleJobRanking.jobs[ids[0]].url;
+  const prepared = await h.sandbox.dispatch({ type: "APPLE_CAREERS_PREPARE_CURRENT_ROLE", userProfile: profile, tabId: h.tabs[0].id });
+  assert.equal(prepared.ok, true, prepared.error);
+  const apply = { type: "APPLE_CAREERS_APPLY_CURRENT_ROLE", tabId: h.tabs[0].id,
+    userProfile: profile, token: prepared.data.token };
+  const unconfirmed = await h.sandbox.dispatch({ ...apply, confirmedBatchToken: prepared.data.token, confirmAutomaticScan: true });
+  assert.equal(unconfirmed.ok, false);
+  assert.match(unconfirmed.error, /Confirm submission of this role/);
+  assert.equal(h.stages.size, 0);
+  const allowed = await h.sandbox.dispatch({ ...apply, confirmed: true });
+  assert.equal(allowed.ok, true, allowed.error);
+  await h.finished;
+  assert.deepEqual([...h.stages.keys()], [ids[0]]);
+});
+
 const fullInventoryReads = h => h.calls.messages.filter(message => message.type === "APPLE_CAREERS_GET_ALL_SUBMITTED_HISTORY_PAGES");
 
 test("an explicitly unavailable posting is recorded without Submit and the remaining reviewed batch continues", async () => {
   const h = await fixture({ liveDetailReads: true, unavailableJob: ids[0] });
   await h.start();
   await h.finished;
-  const failed = h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])];
+  const failed = h.data.appleJobRanking.applicationFailures[ids[0]];
   assert.equal(failed.errorType, "job_unavailable");
   assert.match(failed.reason, /no longer available/);
   assert.equal(failed.submissionOutcomeUnknown, false);
   assert.equal(h.stages.has(ids[0]), false, "no application step is sent for the unavailable role");
   assert.equal(h.stages.get(ids[1]), 4, "the next selected role completes all mocked application steps");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "unavailable");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, "submitted");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[2])].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "unavailable");
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[ids[2]].queueStatus, "queued");
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 1);
   assert.equal(h.data.appleJobRanking.lastBatchSummary.failed, 1);
   assert.equal(h.data.appleJobRanking.reservations.some(item => item.jobId === ids[0]), false);
@@ -163,18 +217,18 @@ test("a genuine posting identity change still pauses before any application in t
   const h = await fixture({ liveDetailReads: true, changedDetailJob: ids[0] });
   await h.start();
   await h.finished;
-  assert.equal(h.data.appleJobRanking.applicationFailures[ranking.idOf(ids[0])].errorType, "job_identity_mismatch");
+  assert.equal(h.data.appleJobRanking.applicationFailures[ids[0]].errorType, "job_identity_mismatch");
   assert.equal(h.stages.size, 0);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, "queued");
   assert.equal(h.data.appleJobRanking.reservations.length, 0);
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 0);
 });
 
 test("repairing a cached suffix link preserves the reviewed ID and still rejects a live identity change", async () => {
   const h = await fixture({ liveDetailReads: true, changedDetailJob: ids[0] });
-  const key = ranking.idOf(ids[0]);
+  const key = ids[0];
   const expectedUrl = h.data.appleJobRanking.jobs[key].url;
-  h.data.appleJobRanking.jobs[key].url = expectedUrl.replace(ids[0], `${key}-0157`);
+  h.data.appleJobRanking.jobs[key].url = expectedUrl.replace(ids[0], `${ranking.idOf(key)}-0157`);
 
   const prepared = await h.prepare([ids[0]]);
   assert.equal(prepared.ok, true, prepared.error);
@@ -204,11 +258,11 @@ test("repairing a cached suffix link preserves the reviewed ID and still rejects
 
 test("repairing a cached suffix link does not bypass the reviewed posting signature", async () => {
   const h = await fixture({ liveDetailReads: true, changedPostingJob: ids[0] });
-  const key = ranking.idOf(ids[0]);
+  const key = ids[0];
   const job = h.data.appleJobRanking.jobs[key];
   const expectedUrl = job.url;
   const reviewedSignature = job.postingSignature;
-  job.url = expectedUrl.replace(ids[0], `${key}-0157`);
+  job.url = expectedUrl.replace(ids[0], `${ranking.idOf(key)}-0157`);
 
   const prepared = await h.prepare([ids[0]]);
   assert.equal(prepared.ok, true, prepared.error);
@@ -242,9 +296,9 @@ test("an unavailable middle posting preserves prior confirmed results and contin
   assert.equal(h.stages.get(ids[0]), 4);
   assert.equal(h.stages.has(ids[1]), false);
   assert.equal(h.stages.get(ids[2]), 4);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "submitted");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, "unavailable");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[2])].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, "unavailable");
+  assert.equal(h.data.appleJobRanking.jobs[ids[2]].queueStatus, "submitted");
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 2);
   assert.equal(h.data.appleJobRanking.lastBatchSummary.failed, 1);
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[1]].submissionAttemptCount, 0);
@@ -259,7 +313,7 @@ test("a role paused for manual review keeps its application draft through queue 
   assert.equal(h.calls.removed.includes(application.id), false, "cleanup must preserve the paused draft");
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, "not_attempted");
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionAttemptCount, 0);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "needs_review");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "needs_review");
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 0);
 });
 
@@ -273,7 +327,7 @@ test("an uncertain application stays open for reconciliation without releasing i
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionOutcome, "unknown");
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].submissionAttemptCount, 1);
   assert.ok(h.data.appleJobRanking.reservations.some(item => item.jobId === ids[0]));
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "uncertain");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "uncertain");
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 0);
   await assert.rejects(h.sandbox.claimAppleApplicationSession([{ jobId: ids[0] }]), /reconciliation/);
   assert.equal(h.stages.get(ids[0]), 4);
@@ -292,9 +346,9 @@ test("real reviewed multi-role batch completes four stages for each exact select
   for (const id of ids.slice(0, 2)) {
     assert.equal(journal.jobs[id].state, "submitted");
     assert.equal(journal.jobs[id].submissionAttemptCount, 1);
-    assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(id)].queueStatus, "submitted");
+    assert.equal(h.data.appleJobRanking.jobs[id].queueStatus, "submitted");
   }
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[2])].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[ids[2]].queueStatus, "queued");
   assert.equal(h.data.appleJobRanking.lastBatchSummary.submitted, 2);
   assert.deepEqual(h.calls.intervalDelays, [20000]);
   assert.equal(h.intervals.size, 0);
@@ -327,7 +381,7 @@ test("capacity failure releases worker activity and preserves unknown inventory 
   assert.equal(h.stages.size, 0);
   assert.equal(h.data.appleJobRanking.capacitySnapshot.inventoryState, "unknown");
   assert.match(h.data.appleJobRanking.error, /inventory network failure/);
-  assert.ok(ids.every(id => h.data.appleJobRanking.jobs[ranking.idOf(id)].queueStatus === "queued"));
+  assert.ok(ids.every(id => h.data.appleJobRanking.jobs[id].queueStatus === "queued"));
 });
 
 test("a lost second-job content reply pauses uncertainty and releases activity without replaying Submit", async () => {
@@ -337,8 +391,8 @@ test("a lost second-job content reply pauses uncertainty and releases activity w
   assert.equal(h.intervals.size, 0);
   assert.equal(h.stages.get(ids[0]), 4);
   assert.equal(h.stages.get(ids[1]), 1);
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "submitted");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, "uncertain");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, "uncertain");
   assert.equal(h.data.appleApplicationWorkflow.status, "paused");
   assert.equal(h.data.appleApplicationWorkflow.reconciliationRequired, true);
   assert.match(h.data.appleJobRanking.error, /outcome is unknown/);
@@ -595,8 +649,8 @@ test("an inventory-confirmed selected submission requires reselecting the batch 
   assert.match(prepared.error, /review|select|queued|already|submitted/i);
   assert.equal(fullInventoryReads(h).length, 1);
   assert.equal(h.data.appleApplicationWorkflow.jobs[ids[0]].state, "submitted");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[0])].queueStatus, "submitted");
-  assert.equal(h.data.appleJobRanking.jobs[ranking.idOf(ids[1])].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[ids[0]].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[ids[1]].queueStatus, "queued");
   assert.equal(h.stages.size, 0);
 });
 
@@ -608,7 +662,7 @@ test("a reconciled batch still waits for explicit confirmation and performs mand
   assert.equal(prepared.data.reconciliationPerformed, true);
   assert.equal(h.stages.size, 0, "automatic reconciliation cannot initiate applications");
   const started = await h.sandbox.dispatch({ type: "APPLE_CAREERS_APPLY_JOB_QUEUE", userProfile: profile,
-    tab: sourceTab, selectedIds: ids.slice(0, 2), batchToken: prepared.data.batchToken,
+    tab: sourceTab, selectedIds: ids.slice(0, 2), confirmedBatchToken: prepared.data.batchToken,
     reviewAcknowledgement: prepared.data.reviewToken });
   assert.equal(started.ok, true, started.error);
   await h.finished;

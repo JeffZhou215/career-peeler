@@ -29,7 +29,8 @@ function fixture(options = {}) {
     : selector.includes("paginationTotalPages") ? total
       : selector.includes("Next Page") ? state.nextMissing ? null : next
         : selector.includes("Previous Page") ? previous : null;
-  sandbox.document.querySelector = selector => selector === "#search-pagnation" ? state.metadata ? pagination : null
+  sandbox.document.querySelector = selector => selector === "#search-no-search-results h3" ? state.emptyText ? element(state.emptyText) : null
+    : selector === "#search-pagnation" ? state.metadata ? pagination : null
     : selector === "#search-pagnation #pagination-search-page-number" ? state.metadata ? input : null : null;
   sandbox.document.querySelectorAll = selector => selector === "[aria-busy='true'], [role='progressbar']"
     ? state.loading ? [element("Loading")] : []
@@ -302,4 +303,15 @@ test("absent offset no longer masks an existing current-page control", () => {
   assert.equal(h.sandbox.getCurrentResultsPage(), 7);
   h.sandbox.window.location = new URL(`${searchUrl}&offset=40&limit=20`);
   assert.equal(h.sandbox.getCurrentResultsPage(), 3);
+});
+
+test("only Apple’s stable, explicit empty results complete a filter with no roles", async () => {
+  const options = { ids: [], metadata: false, emptyText: "There are no results that match your search." };
+  const known = await fixture(options).collect();
+  assert.equal(known.ok, true);
+  assert.equal(known.data.confirmedEmpty, true);
+  assert.equal(known.data.pageCount, 1);
+  for (const override of [{ loading: true }, { ids: ["123-0836"] }, { emptyText: "Loading jobs" }]) {
+    assert.equal((await fixture({ ...options, ...override }).collect({ timeoutMs: 900 })).ok, false);
+  }
 });

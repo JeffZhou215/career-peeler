@@ -29,27 +29,27 @@ async function fixture(overrides = {}) {
     breakdown: { responsibilities: 90, qualifications: 85, level: 85, domain: 80 },
     reason: 'Relevant backend experience.', blockers: [],
     queuedReviewSignature: 'existing-review', ...overrides };
-  h.data.appleJobRanking = { jobs: { [ranking.idOf(fullId)]: job }, searches: {}, applicationFailures: {},
+  h.data.appleJobRanking = { jobs: { [fullId]: job }, searches: {}, applicationFailures: {},
     reservations: [], withdrawnIds: [] };
   return Object.assign(h, { job });
 }
 
-function persistedJob(h) { return h.data.appleJobRanking.jobs[ranking.idOf(fullId)]; }
+function persistedJob(h) { return h.data.appleJobRanking.jobs[fullId]; }
 function serial(value) { return JSON.parse(JSON.stringify(value)); }
 
 test('legacy queued location-link repair preserves the selected full ID, assessment, and URL components durably', async () => {
   const h = await fixture();
   const before = structuredClone(h.job);
   const state = await h.sandbox.readAppleRankingState();
-  assert.deepEqual(serial(state.jobs[ranking.idOf(fullId)]), { ...before, url: expectedUrl });
+  assert.deepEqual(serial(state.jobs[fullId]), { ...before, url: expectedUrl });
   assert.deepEqual(persistedJob(h), { ...before, url: expectedUrl });
   assert.equal(h.calls.created.length, 0);
   assert.equal(h.calls.messages.length, 0);
   const restarted = createBackgroundHarness([{ ...source }], { data: h.data });
   await restarted.ready;
   const restored = await restarted.sandbox.readAppleRankingState();
-  assert.equal(restored.jobs[ranking.idOf(fullId)].url, expectedUrl);
-  assert.equal(restored.jobs[ranking.idOf(fullId)].jobId, fullId);
+  assert.equal(restored.jobs[fullId].url, expectedUrl);
+  assert.equal(restored.jobs[fullId].jobId, fullId);
 });
 
 test('queued location-link repair is idempotent and does not keep writing repaired records', async () => {
@@ -89,12 +89,12 @@ test('repair does not mutate unresolved journals, prior failure identity, reserv
   const failure = { jobId: fullId, url: originalUrl, status: 'uncertain', submissionOutcomeUnknown: true, failedAt: 123 };
   const journal = { id: 'old-session', owner: 'old-owner', status: 'paused', reconciliationRequired: true,
     jobs: { [fullId]: { jobId: fullId, url: originalUrl, state: 'uncertain', submissionOutcome: 'unknown', submissionAttemptCount: 1 } } };
-  h.data.appleJobRanking.applicationFailures[ranking.idOf(fullId)] = failure;
+  h.data.appleJobRanking.applicationFailures[fullId] = failure;
   h.data.appleJobRanking.reservations = [{ jobId: fullId, startedAt: 123 }];
   h.data.appleApplicationWorkflow = journal;
   await h.sandbox.readAppleRankingState();
   assert.deepEqual(h.data.appleApplicationWorkflow, journal);
-  assert.deepEqual(h.data.appleJobRanking.applicationFailures[ranking.idOf(fullId)], failure);
+  assert.deepEqual(h.data.appleJobRanking.applicationFailures[fullId], failure);
   assert.deepEqual(h.data.appleJobRanking.reservations, [{ jobId: fullId, startedAt: 123 }]);
   assert.equal(persistedJob(h).jobId, fullId);
 });
@@ -112,7 +112,7 @@ test('foreign, unrelated, credentialed, malformed, and base-only cached links ar
     originalUrl.replace('https:', 'http:'),
     originalUrl.replace('https://', 'https://someone:secret@'),
     originalUrl.replace(siblingId, '200999999-0157'),
-    originalUrl.replace(siblingId, ranking.idOf(fullId)),
+    originalUrl.replace(siblingId, fullId),
     originalUrl.replace('/en-us/details/', '/app/en-us/apply/'),
     originalUrl.replace('/en-us/details/', '/en-us/search/'),
     'not a URL', '',
@@ -213,7 +213,7 @@ test('atomic repair cannot overwrite a concurrent full-ID, URL, or queue-state r
     const state = await h.sandbox.readAppleRankingState();
     assert.ok(injected, 'repair must use the atomic collection boundary');
     assert.deepEqual(persistedJob(h), before, JSON.stringify(changed));
-    assert.deepEqual(serial(state.jobs[ranking.idOf(fullId)]), before, 'the caller must not receive a superseded queued snapshot');
+    assert.deepEqual(serial(state.jobs[fullId]), before, 'the caller must not receive a superseded queued snapshot');
   }
 });
 
@@ -233,12 +233,12 @@ test('atomic link repair cannot resurrect a queued role removed before the trans
     const commit = store.updateCollections;
     store.updateCollections = async (keys, callback) => {
       if (removeCollection) delete h.data.appleJobRanking;
-      else delete h.data.appleJobRanking.jobs[ranking.idOf(fullId)];
+      else delete h.data.appleJobRanking.jobs[fullId];
       return commit(keys, callback);
     };
     const state = await h.sandbox.readAppleRankingState();
-    assert.equal(state.jobs[ranking.idOf(fullId)], undefined, 'no stale queue entry may escape the repair boundary');
-    assert.equal(h.data.appleJobRanking?.jobs?.[ranking.idOf(fullId)], undefined);
+    assert.equal(state.jobs[fullId], undefined, 'no stale queue entry may escape the repair boundary');
+    assert.equal(h.data.appleJobRanking?.jobs?.[fullId], undefined);
     assert.equal(h.calls.created.length, 0);
     assert.equal(h.calls.messages.length, 0);
   }

@@ -19,7 +19,7 @@ async function fixture(options = {}) {
       currentJobId: jobId, startedAt: now - 1000, recoveredAt: now - 500, jobs: {
         [jobId]: { ...role, workflowSessionId: "reviewed-session", state: "uncertain", submissionOutcome: "unknown",
           submissionAttemptCount: 1, submitIntentAt: now - 600, submitAuthorizedStep: "step-1", stepId: "step-1", tabId: 1 } } },
-    appleJobRanking: { version: 1, jobs: { [base]: { ...role, queueStatus: "uncertain" } }, searches: {},
+    appleJobRanking: { version: 1, jobs: { [jobId]: { ...role, queueStatus: "uncertain" } }, searches: {},
       applicationFailures: {}, reservations: [{ jobId, startedAt: now - 600 }] } };
   const tabs = [{ id: 1, windowId: 1, status: "complete", url: role.url },
     { id: 2, windowId: 1, status: "complete", url: rolesUrl }];
@@ -65,7 +65,7 @@ test("explicit read-only exact-job confirmation reconciles unknown without Submi
   assert.equal(h.data[key].status, "paused", "verification must not resume an application");
   assert.equal(h.data[key].reconciliationRequired, false);
   assert.equal(h.data.appleJobRanking.reservations.length, 0);
-  assert.equal(h.data.appleJobRanking.jobs[base].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[jobId].queueStatus, "submitted");
   assert.equal(h.data.appleSubmissionSyncStatus.recoveryWarning, null);
   assert.equal(h.calls.created.length, 0);
   assert.equal(h.calls.updated.length, 0);
@@ -176,7 +176,7 @@ test("passive Submitted observations cannot clear an unknown operation or reserv
   const result = await h.sandbox.observeAppleSubmission({ jobId, title: role.title }, { tab: h.tabs[0] });
   assert.equal(result.deferred, true);
   unknown(h);
-  assert.notEqual(h.data.appleJobRanking.jobs[base].queueStatus, "submitted");
+  assert.notEqual(h.data.appleJobRanking.jobs[jobId].queueStatus, "submitted");
 });
 
 test("foreign and content-page messages cannot invoke the explicit recovery operation", async () => {

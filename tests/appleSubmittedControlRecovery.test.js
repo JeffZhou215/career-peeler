@@ -43,8 +43,8 @@ async function fixture(options = {}) {
         [jobId]: { ...role, workflowSessionId: sessionId, state: "uncertain", submissionOutcome: "unknown",
           submissionAttemptCount: 1, submitIntentAt: clock.now - 600, submitAuthorizedStep: "reviewed-step",
           stepId: "reviewed-step", tabId: 1 } } },
-    appleJobRanking: { version: 1, jobs: { [baseId]: { ...role, queueStatus: "uncertain" } }, searches: {},
-      applicationFailures: { [baseId]: { ...role, workflowSessionId: sessionId, status: "uncertain",
+    appleJobRanking: { version: 1, jobs: { [jobId]: { ...role, queueStatus: "uncertain" } }, searches: {},
+      applicationFailures: { [jobId]: { ...role, workflowSessionId: sessionId, status: "uncertain",
         submissionOutcomeUnknown: true, errorType: "submission_unconfirmed", failedAt: clock.now - 500 } },
       reservations: [{ jobId, startedAt: clock.now - 600 }] } };
   const tabs = [{ id: 1, windowId: 1, status: "complete", url: role.url },
@@ -74,7 +74,7 @@ async function fixture(options = {}) {
   await h.ready;
   h.sandbox.Date = class extends Date { static now() { return clock.now; } };
   h.sandbox.callOpenAi = async () => { assert.fail("Submission status reconciliation cannot use AI"); };
-  h.data.appleJobRanking.jobs[queuedId.split("-")[0]] = {
+  h.data.appleJobRanking.jobs[queuedId] = {
     jobId: queuedId, title: "Queued Software Engineer", url: `https://jobs.apple.com/en-us/details/${queuedId}/queued`,
     queueStatus: "queued", eligible: true, score: 90, profileSignature: h.sandbox.appleRankingProfileSignature(profile)
   };
@@ -93,7 +93,7 @@ function assertUnknown(h) {
   assert.equal(job.submissionOutcome, "unknown");
   assert.equal(job.submissionAttemptCount, 1);
   assert.ok(h.data.appleJobRanking.reservations.some(item => item.jobId === jobId));
-  assert.notEqual(h.data.appleJobRanking.jobs[baseId].queueStatus, "submitted");
+  assert.notEqual(h.data.appleJobRanking.jobs[jobId].queueStatus, "submitted");
 }
 
 function assertReadOnly(h) {
@@ -118,7 +118,7 @@ test("fresh exact Submitted controls plus one base-ID Active record confirm the 
   assert.equal(h.data[workflowKey].status, "paused");
   assert.equal(h.data[workflowKey].reconciliationRequired, false);
   assert.equal(h.data.appleJobRanking.reservations.length, 0);
-  assert.equal(h.data.appleJobRanking.jobs[baseId].queueStatus, "submitted");
+  assert.equal(h.data.appleJobRanking.jobs[jobId].queueStatus, "submitted");
   assert.equal(h.observed.statusReads, 1);
   assert.deepEqual(h.calls.reloaded, [{ id: 1, bypassCache: true }]);
   await assert.rejects(h.sandbox.claimAppleApplicationSession([role]), /confirmed submission/);
@@ -395,7 +395,7 @@ test("batch Retry Check corroborates a base-only Active role with exact Submitte
   assert.equal(journal.jobs[jobId].submissionAttemptCount, 1);
   assert.equal(journal.jobs[queuedId], undefined, "preparation cannot begin the next selected role");
   assert.equal(h.data.appleJobRanking.reservations.length, 0);
-  assert.equal(h.data.appleJobRanking.jobs[queuedId.split("-")[0]].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[queuedId].queueStatus, "queued");
   assert.equal(h.observed.statusReads, 1);
   const view = await h.sandbox.getAppleRankingView(profile);
   const recovered = view.applicationFailures.find(job => job.jobId === jobId);
@@ -454,7 +454,7 @@ test("a selected recovered role becoming submitted requires reselection instead 
   assert.equal(h.data[workflowKey].jobs[jobId].submissionOutcome, "confirmed");
   assert.equal(h.data[workflowKey].jobs[jobId].submissionAttemptCount, 1);
   assert.equal(h.data[workflowKey].jobs[queuedId], undefined);
-  assert.equal(h.data.appleJobRanking.jobs[queuedId.split("-")[0]].queueStatus, "queued");
+  assert.equal(h.data.appleJobRanking.jobs[queuedId].queueStatus, "queued");
   assertReadOnly(h);
 });
 
@@ -478,7 +478,7 @@ test("competing batch and explicit recovery checks cannot own the same pending S
 
 test("confirmed recovery cannot clear a saved unknown failure belonging to another workflow session", async () => {
   const h = await fixture();
-  h.data.appleJobRanking.applicationFailures[baseId].workflowSessionId = "another-pending-operation";
+  h.data.appleJobRanking.applicationFailures[jobId].workflowSessionId = "another-pending-operation";
   const result = await h.check();
   assert.equal(result.ok, true, result.error);
   assert.equal(h.data[workflowKey].jobs[jobId].submissionOutcome, "confirmed");
@@ -487,14 +487,14 @@ test("confirmed recovery cannot clear a saved unknown failure belonging to anoth
   assert.equal(failure.submissionOutcomeUnknown, true);
   assert.equal(failure.retryBlockedType, "submission_outcome_unknown");
   assert.equal(failure.canReturnToQueue, false);
-  assert.equal(h.data.appleJobRanking.applicationFailures[baseId].workflowSessionId, "another-pending-operation");
+  assert.equal(h.data.appleJobRanking.applicationFailures[jobId].workflowSessionId, "another-pending-operation");
   assertReadOnly(h);
 });
 
 for (const timestampMatches of [true, false]) {
   test(`legacy interruption ${timestampMatches ? "with" : "without"} the exact recovery timestamp ${timestampMatches ? "can" : "cannot"} inherit its confirmed result`, async () => {
     const h = await fixture();
-    const failure = h.data.appleJobRanking.applicationFailures[baseId];
+    const failure = h.data.appleJobRanking.applicationFailures[jobId];
     delete failure.workflowSessionId;
     failure.errorType = "worker_interrupted";
     failure.failedAt = h.data[workflowKey].recoveredAt + (timestampMatches ? 0 : 1);
@@ -516,7 +516,7 @@ for (const replacement of ["unknown operation", "failure session"]) {
     assert.equal(result.ok, true, result.error);
     // A delayed transport failure can arrive after durable confirmation. The
     // view may repair that exact session, but must recheck at the write boundary.
-    Object.assign(h.data.appleJobRanking.applicationFailures[baseId], { status: "uncertain", submissionOutcomeUnknown: true });
+    Object.assign(h.data.appleJobRanking.applicationFailures[jobId], { status: "uncertain", submissionOutcomeUnknown: true });
     const state = await h.sandbox.readAppleRankingState();
     const journal = structuredClone(h.data[workflowKey]);
     const store = h.sandbox.CareerPeelerJobStore;
@@ -530,14 +530,14 @@ for (const replacement of ["unknown operation", "failure session"]) {
             stepId: "replacement-step", submitIntentAt: h.clock.now + 1 });
           h.data[workflowKey].reconciliationRequired = true;
         } else {
-          h.data.appleJobRanking.applicationFailures[baseId].workflowSessionId = "new-failure-session";
+          h.data.appleJobRanking.applicationFailures[jobId].workflowSessionId = "new-failure-session";
         }
       }
       return update(keys, callback);
     };
     await h.sandbox.repairAppleReconciledFailureMetadata(state, journal);
     assert.equal(injected, true, "probe must reach the atomic commit boundary");
-    assert.equal(h.data.appleJobRanking.applicationFailures[baseId].submissionOutcomeUnknown, true);
+    assert.equal(h.data.appleJobRanking.applicationFailures[jobId].submissionOutcomeUnknown, true);
     const view = await h.sandbox.getAppleRankingView(profile);
     const saved = view.applicationFailures.find(item => item.jobId === jobId);
     assert.equal(saved.submissionOutcomeUnknown, true);

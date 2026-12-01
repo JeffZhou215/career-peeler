@@ -3,29 +3,16 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { HelpTooltip } from "./HelpTooltip";
 import { FunctionSection } from "./FunctionSection";
 import { CompactRoleCard } from "./CompactRoleCard";
-import { fingerprintText, resolveResumeProfileText } from "../lib/profile";
-import { getActiveTab, sendMessageWithFallback } from "../lib/format";
-import { submissionCollection, filterSubmissions, retainSubmissionSelection } from "../lib/submissionCollection.mjs";
+import { currentAssessmentSignature, ranking } from "../lib/assessment";
+import { getActiveTab, openSubmissionsForReview, sendMessageWithFallback } from "../lib/format";
+import { submissionCollection, filterSubmissions, retainSubmissionSelection, weakestReviewChanged } from "../lib/submissionCollection.mjs";
 import { SubmissionSyncIndicator } from "./SubmissionSyncIndicator";
 import { withdrawSubmittedRolesSequentially } from "../lib/submittedWithdrawals.mjs";
 
 const SAVED_REVIEWS_KEY = "appleSubmittedRoleReviews";
 
-function rankSubmittedRoles(roles) {
-  const activeRoles = roles.filter((role) => role.active !== false).map(role => ({ ...role,
-    protectedFromBatchWithdrawal: String(role.jobId).split("-")[0] === "200654506" || role.favorite !== false || role.protectedFromBatchWithdrawal !== false }));
-  const lowMatches = activeRoles
-    .filter((role) => role.protectedFromBatchWithdrawal === false)
-    .sort((left, right) => (left.score ?? 101) - (right.score ?? 101));
-  const protectedRoles = activeRoles
-    .filter((role) => role.protectedFromBatchWithdrawal !== false)
-    .sort((left, right) => String(left.title || "").localeCompare(String(right.title || "")));
-  return [...lowMatches, ...protectedRoles];
-}
-
 export function SubmittedApplicationsSection({ profile, setStatusMessage, embedded = false, syncStatus, syncNow }) {
   const roleGroupId = useId();
-  const [roles, setRoles] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false); busyRef.current = busy;
@@ -47,20 +34,21 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
   const activeAnalysisIdRef = useRef(null);
   const allScanReviewsRef = useRef(new Map());
 
-  const selectedRoles = useMemo(
-    () => roles.filter((role) => selectedIds.includes(role.jobId)),
-    [roles, selectedIds]
-  );
-  const collection = submissionCollection(savedArchive);
-  const savedSnapshot = savedArchive.latestScan;
-  const visibleRoles = filterSubmissions(roles, statusFilter, searchQuery);
+  const signature = useMemo(() => currentAssessmentSignature(profile), [profile]);
+  const collection = useMemo(() => submissionCollection(savedArchive, signature), [savedArchive, signature, syncNow]);
+  const roles = collection.roles;
+  const scoreCurrent = role => !role.availabilityUnknown && ranking.isCurrentSubmissionScore(role, signature);
+  const eligibleForView = statusFilter === "weakest"
+    ? roles.filter(role => !collection.partial && !role.protectedFromBatchWithdrawal && scoreCurrent(role)) : roles;
+  const selectedRoles = eligibleForView.filter(role => !role.protectedFromBatchWithdrawal && selectedIds.includes(role.jobId));
+  const reviewHasChanged = weakestReviewChanged(confirmationSelection, collection, signature);
+  const visibleRoles = filterSubmissions(eligibleForView, statusFilter === "weakest" ? "all" : statusFilter, searchQuery);
   const hiddenSelectedCount = selectedRoles.filter(role => !visibleRoles.some(visible => visible.jobId === role.jobId)).length;
 
   function showArchive(archive) {
     const next = submissionCollection(archive);
     savedArchiveRef.current = archive;
     setSavedArchive(archive);
-    setRoles(next.roles);
     setSelectedIds(current => retainSubmissionSelection(current, next.roles));
   }
 
@@ -108,10 +96,9 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
     setError("");
     setConfirmationOpen(false);
     try {
-      const tab = await getActiveTab();
-      if (!tab?.id || !/^https:\/\/jobs\.apple\.com\/app\/[^/]+\/profile\/roles\/?(?:[?#]|$)/i.test(tab.url || "")) {
-        throw new Error("Open Apple Careers → Your Roles → Submissions → Active before scanning all pages.");
-      }
+      const tab = await openSubmissionsForReview();
+      setStatusFilter("weakest");
+      setSearchQuery("");
       allScanReviewsRef.current = new Map();
       setSelectedIds([]);
       const analysisId = crypto.randomUUID();
@@ -170,7 +157,8 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
 
   function reviewWithdrawals() {
     if (busyRef.current || !selectedRoles.length) return;
-    const reviewed = selectedRoles.map(({ jobId, title }) => ({ jobId: String(jobId), title }));
+    const reviewed = selectedRoles.map(({ jobId, title, score }) => ({ jobId: String(jobId), title,
+      ...(statusFilter === "weakest" ? { score, assessmentSignature: signature } : {}) }));
     confirmationSelectionRef.current = reviewed;
     confirmationReviewedAtRef.current = Date.now();
     setConfirmationSelection(reviewed);
@@ -199,13 +187,13 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
       status={protectedFromBatch ? protectedLabel : role.availabilityUnknown ? "Saved · Availability Unverified" : role.submittedDate ? `Submitted ${role.submittedDate}` : "Submitted"}
       selectable={!protectedFromBatch} selected={selectedIds.includes(role.jobId)}
       disabled={busy || confirmationOpen} onSelect={() => toggleRole(role.jobId)}>
-      <span className="submitted-role-id">{role.scoreSource === "previous_review" ? "Saved Score" : role.descriptionAvailable ? "Scored Against Job Description" : "Review Posting Manually"}</span>
+      <span className="submitted-role-id">{scoreCurrent(role) ? "Scored against your current résumé" : "Review posting manually"}</span>
     </CompactRoleCard>;
   }
 
 
   async function withdrawSelected() {
-    if (withdrawalInFlightRef.current || !confirmationOpen || !confirmationSelectionRef.current?.length) return;
+    if (withdrawalInFlightRef.current || reviewHasChanged || !confirmationOpen || !confirmationSelectionRef.current?.length) return;
     withdrawalInFlightRef.current = true;
     const targets = confirmationSelectionRef.current.map(({ jobId, title }) => ({ jobId, title }));
     confirmationSelectionRef.current = null;
@@ -218,17 +206,11 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
     let confirmedCount = 0;
     setBusy(true);
     setError("");
-    setStatusMessage(`Preparing to withdraw ${targets.length} selected Apple applications...`);
+    setStatusMessage(`Preparing to withdraw ${targets.length} selected Apple application${targets.length === 1 ? "" : "s"}…`);
     try {
       const ranking = await chrome.runtime.sendMessage({ type: "APPLE_CAREERS_GET_JOB_RANKING" });
       if (ranking?.data?.running) throw new Error("Stop the job ranking or application queue before withdrawing applications.");
-      const tab = await getActiveTab();
-      if (!tab?.id) {
-        throw new Error("Return to the Apple tab containing your submissions.");
-      }
-      if (!/^https:\/\/jobs\.apple\.com\/app\/[^/]+\/profile\/roles\/?(?:[?#]|$)/i.test(tab.url || "")) {
-        throw new Error("Open Apple Careers → Your Roles → Submissions → Active before withdrawing.");
-      }
+      const tab = await openSubmissionsForReview();
       const lock = await chrome.runtime.sendMessage({ type: "APPLE_CAREERS_WITHDRAWAL_BATCH_STATE", active: true,
         batchId, tabId: tab.id, roles: targets, confirmed: true, reviewedAt });
       if (!lock?.ok) throw new Error(lock?.error || "Another workflow is running.");
@@ -329,7 +311,6 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
                 throw new Error(finalized?.error || "The withdrawal proof changed before saved records could be updated. Sync Submissions again.");
               }
               confirmedCount += 1;
-              setRoles((current) => rankSubmittedRoles(current.filter((item) => String(item.jobId) !== String(role.jobId))));
               setSelectedIds((current) => current.filter((jobId) => String(jobId) !== String(role.jobId)));
               await reloadArchive();
               if (refreshError) throw new Error(`${role.title}: Apple confirmed the withdrawal, but its current page could not be read. ${refreshError?.message || "Sign in again to continue."}`);
@@ -390,11 +371,11 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
   return (
     <FunctionSection embedded={embedded} title="Review Your Submissions" meta={analysisRunning ? "Scanning" : `${roles.length} Saved`}
       running={analysisRunning}
-      help="Open Apple Your Roles → Submissions → Active. Scan all pages once, then use saved results without repeating matching. Select roles across pages; Apple checks every role before withdrawal. No roles are selected automatically.">
+      help="Review weakest matches opens your active Apple submissions and ranks them against your résumé. Select roles across pages; Apple checks every role before withdrawal. No roles are selected automatically.">
       <SubmissionSyncIndicator status={syncStatus} now={syncNow} onRetry={syncSubmissions} disabled={busy || syncStatus?.state === "syncing"} />
-      {roles.some(role => Number.isFinite(role.score)) && (savedSnapshot?.scorePolicyVersion !== 2 || !savedSnapshot?.matchSignature || savedSnapshot.matchSignature !== fingerprintText(resolveResumeProfileText(profile) + "|" + profile.userYearsOfExperience)) && <p className="muted" role="status">Saved Scores Need Updating For The Current Resume Or Matching Rules. Analyze & Rank All To Update Them.</p>}
+      {roles.some(role => role.staleScore) && <p className="muted" role="status">Some scores need a fresh assessment. Review weakest matches to update them.</p>}
       <div className="compact-actions">
-        <button type="button" className="primary" onClick={analyzeAllRoles} disabled={busy || syncStatus?.state === "syncing"}>Analyze & Rank All</button>
+        <button type="button" className="primary" onClick={analyzeAllRoles} disabled={busy || syncStatus?.state === "syncing"}>Review weakest matches</button>
         <button type="button" className="secondary" onClick={syncSubmissions} disabled={busy || syncStatus?.state === "syncing"}>Sync Submissions</button>
       </div>
       {analysisRunning && <div className="compact-progress" role="status">
@@ -406,8 +387,8 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
       {collection.partial && <p className="muted submission-data-status" role="status">Partial Update · Older Saved Roles May Be Included. Sync Submissions To Verify The Full Inventory.</p>}
       {collection.warning && collection.warning !== error && <p className="muted submission-data-status">{collection.warning}</p>}
       <div className="submission-filters" role="group" aria-label="Submission Status Filter">
-        {[["all", "All"], ["scored", "Scored"], ["unscored", "Unscored"], ["protected", "Protected"]].map(([value, label]) =>
-          <button type="button" key={value} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{label}</button>)}
+        {[["weakest", "Weakest matches"], ["all", "All"], ["scored", "Scored"], ["unscored", "Unscored"], ["protected", "Protected"]].map(([value, label]) =>
+          <button type="button" key={value} aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setSelectedIds([]); }}>{label}</button>)}
       </div>
       {postingCacheStats && <details className="compact-fold"><summary>Scan Details<HelpTooltip label="Scan Details" text="Descriptions and scores are cached locally. These counts show which results were reused and which needed new reads or matching." /></summary>
         <div className="compact-fold-body"><span>{postingCacheStats.reused} Descriptions Reused · {postingCacheStats.fetched} Fetched</span>
@@ -421,9 +402,9 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
         <input className="compact-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
           placeholder="Find Job ID Or Title" aria-label="Find Submitted Roles By Job ID Or Title" disabled={busy} />
         <div className="compact-list-heading"><strong>Submitted Roles</strong><span>Lowest Fit First</span></div>
-        {!visibleRoles.length && <p className="muted">No submitted roles match that title or job ID.</p>}
+        {!visibleRoles.length && <p className="muted">{statusFilter === "weakest" && !searchQuery ? "No unprotected roles have a current, verified fit score." : "No submitted roles match this filter."}</p>}
         <ol className="submitted-role-list compact-role-list">{visibleRoles.map(role => renderRoleCard(role, role.protectedFromBatchWithdrawal))}</ol>
-        <div className="compact-selection-bar"><span>{selectedIds.length} Selected{hiddenSelectedCount ? ` · ${hiddenSelectedCount} Hidden By Filters` : ""}</span>
+        <div className="compact-selection-bar"><span>{selectedRoles.length} Selected{hiddenSelectedCount ? ` · ${hiddenSelectedCount} Hidden By Filters` : ""}</span>
           <button type="button" className="danger-button" disabled={busy || !selectedRoles.length} onClick={reviewWithdrawals}>Review Withdrawal</button>
           <HelpTooltip label="Review Withdrawal" text="Review every selected job title and ID before confirming. Apple withdrawals cannot be undone, and you cannot reapply to those roles." />
         </div>
@@ -431,12 +412,13 @@ export function SubmittedApplicationsSection({ profile, setStatusMessage, embedd
       <dialog ref={confirmationRef} className="submitted-history-confirm ios-sheet" aria-labelledby="withdraw-confirm-title"
         onCancel={(event) => { if (withdrawalInFlightRef.current) event.preventDefault(); else closeWithdrawalConfirmation(); }} onClose={closeWithdrawalConfirmation}>
         <h3 id="withdraw-confirm-title">Confirm Application Withdrawals</h3>
-        <p>This will withdraw {confirmationSelection.length} Apple applications. Withdrawals cannot be undone, and you cannot reapply to these roles.</p>
+        <p>This will withdraw {confirmationSelection.length} Apple application{confirmationSelection.length === 1 ? "" : "s"}. Withdrawals cannot be undone, and you cannot reapply to a withdrawn role.</p>
         <ul>{confirmationSelection.map((role) => <li key={role.jobId}>{role.title} · {role.jobId}</li>)}</ul>
+        {reviewHasChanged && !busy && <p role="alert">The match or submission status changed. Cancel and review the current list before withdrawing.</p>}
         {withdrawProgress && <p role="status">Withdrawing {withdrawProgress.index} Of {withdrawProgress.total}: {withdrawProgress.title}</p>}
         <div className="compact-actions">
           <button type="button" className="secondary" onClick={closeWithdrawalConfirmation} disabled={busy}>Cancel</button>
-          <button type="button" className="danger-button" onClick={withdrawSelected} disabled={busy || !confirmationSelection.length}>
+          <button type="button" className="danger-button" onClick={withdrawSelected} disabled={busy || reviewHasChanged || !confirmationSelection.length}>
             {busy ? "Withdrawing…" : `Confirm Withdrawal (${confirmationSelection.length})`}
           </button>
         </div>

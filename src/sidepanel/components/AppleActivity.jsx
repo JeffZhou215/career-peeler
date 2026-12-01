@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AutofillActivityLog } from "./AutofillActivityLog";
 import { formatRelativeTime, getActiveTab } from "../lib/format";
+import { normalizeApplicationQuestionKey } from "../lib/profile";
 
 const resolvedStatuses = ["submitted", "requeued", "unavailable", "page_submitted"];
 
@@ -21,8 +22,21 @@ function FailureDetails({ job }) {
     <span className="compact-role-meta">{formatRelativeTime(job.failedAt)}</span>
   </>;
 }
+
+function MissingAnswer({ job, disabled, onSave }) {
+  const [answer, setAnswer] = useState("");
+  return <div className="compact-fold-body">
+    <label className="field-label">{job.missingAnswerQuestion}
+      <select value={answer} disabled={disabled} onChange={event => setAnswer(event.target.value)}>
+        <option value="">Choose your answer</option><option value="yes">Yes</option><option value="no">No</option>
+      </select>
+    </label>
+    <button type="button" className="secondary" disabled={disabled || !answer}
+      onClick={() => onSave(job, answer)}>Save &amp; review retry</button>
+  </div>;
+}
 export function ApplicationFailureList({ failures, selectedIds, busy, running, rowFeedback = {}, onSelect, onSelectAll,
-  onClear, onReturn, onRetry, onCheck, onVerify, onOpenSetup }) {
+  onClear, onReturn, onRetry, onCheck, onVerify, onOpenSetup, onSaveAnswer }) {
   const unresolved = failures.filter(job => !isHistoryFailure(job));
   const history = failures.filter(isHistoryFailure);
   const selectable = unresolved.filter(canSelectFailure);
@@ -43,6 +57,8 @@ export function ApplicationFailureList({ failures, selectedIds, busy, running, r
           : job.status === "unavailable" ? "Posting Removed" : job.status === "page_submitted" ? "Submitted On Apple" : "Needs Review"}</span>
         {resolved ? <details className="compact-fold"><summary>Previous Failure</summary><div className="compact-fold-body"><FailureDetails job={job} /></div></details> : <>
           <FailureDetails job={job} />
+          {job.missingAnswerQuestion && canSelectFailure(job) && onSaveAnswer &&
+            <MissingAnswer key={job.missingAnswerQuestion} job={job} disabled={busy || running} onSave={onSaveAnswer} />}
           {job.retryBlockedReason && <span className="compact-role-meta">{job.retryBlockedReason}</span>}
           <div className="compact-actions">
             {canSelectFailure(job) && <button type="button" className="secondary" disabled={busy || running}
@@ -100,13 +116,20 @@ export function AppleActivity({ view, save, setStatusMessage, onReviewRetry, onO
     });
   }, [view]);
 
-  async function returnToQueue(ids = selectedIds, review = false) {
+  async function returnToQueue(ids = selectedIds, review = false, savedAnswer = null) {
     if (busyRef.current || view?.running || !ids.length) return;
     busyRef.current = true; setBusy(true); setError(""); setRowFeedback({});
     const selection = [...new Set(ids)];
     try {
       const tab = await getActiveTab();
-      const profile = await save();
+      let profile = await save();
+      if (savedAnswer) {
+        const key = normalizeApplicationQuestionKey(savedAnswer.question);
+        if (!key || key.length > 500 || !["yes", "no"].includes(savedAnswer.value)) throw new Error("Choose an answer for this exact question.");
+        const answers = profile.applicationQuestionAnswers || {};
+        if (!Object.hasOwn(answers, key) && Object.keys(answers).length >= 100) throw new Error("Remove a saved question in Setup before adding another.");
+        profile = await save({ applicationQuestionAnswers: { ...answers, [key]: savedAnswer.value } });
+      }
       const response = await chrome.runtime.sendMessage({ type: "APPLE_CAREERS_RETURN_APPLICATIONS_TO_QUEUE",
         userProfile: profile, selectedIds: selection, tab });
       if (!response?.ok) throw new Error(response?.error || "These applications could not be returned to the queue.");
@@ -162,7 +185,8 @@ export function AppleActivity({ view, save, setStatusMessage, onReviewRetry, onO
         onSelect={id => setSelectedIds(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id])}
         onSelectAll={() => setSelectedIds(unresolved.filter(canSelectFailure).map(job => job.jobId))}
         onClear={() => setSelectedIds([])} onReturn={() => returnToQueue(activeSelectedIds)} onRetry={id => returnToQueue([id], true)}
-        onCheck={checkStatus} onVerify={verifyPreviousApplication} onOpenSetup={onOpenSetup} />
+        onCheck={checkStatus} onVerify={verifyPreviousApplication} onOpenSetup={onOpenSetup}
+        onSaveAnswer={(job, value) => returnToQueue([job.jobId], true, { question: job.missingAnswerQuestion, value })} />
       {error && <p className="submitted-history-error" role="alert">{error}</p>}
       <AutofillActivityLog storageKey="appleCareersKnownSiteActivity" />
       {!failures.length && !view?.phase && <p className="muted">No Activity Yet.</p>}

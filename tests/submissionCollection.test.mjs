@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { submissionCollection, filterSubmissions, retainSubmissionSelection } from "../src/sidepanel/lib/submissionCollection.mjs";
+import { submissionCollection, filterSubmissions, retainSubmissionSelection, weakestReviewChanged } from "../src/sidepanel/lib/submissionCollection.mjs";
 const role = (jobId, score) => ({ jobId, title: `Engineer ${jobId}`, active: true, favorite: false, protectedFromBatchWithdrawal: false,
   ...(score === undefined ? {} : { score, reason: "Saved evidence" }) });
 
@@ -39,6 +39,37 @@ test("changed titles and job identities do not inherit unrelated cached scores",
     latestScan: { complete: false, roles: [{ ...role("100-0836"), title: "Different role" }, role("100-3543")] } });
   assert.equal(collection.roles.find(role => role.jobId === "100-0836").score, undefined);
   assert.equal(collection.roles.find(role => role.jobId === "100-3543").score, undefined);
+});
+
+test("a failed assessment suppresses an older numeric score and its evidence throughout a partial scan", () => {
+  const previous = { ...role("100", 20), assessment: { profileSignature: "old" }, evidence: ["old evidence"] };
+  const failed = { ...role("100"), score: null, scoreSource: "unscored", reason: "Model unavailable" };
+  const collection = submissionCollection({ lastCompleteScan: { roles: [previous] },
+    latestScan: { complete: false, roles: [failed] } }, "new");
+  assert.equal(collection.roles[0].score, null);
+  assert.equal(collection.roles[0].reason, "Model unavailable");
+  assert.equal(collection.roles[0].assessment, undefined);
+  assert.equal(collection.roles[0].evidence, undefined);
+});
+
+test("a weakest-match withdrawal must still have the same current score, profile and verified inventory", () => {
+  const job = { ...role("100", 20), descriptionAvailable: true, url: "https://jobs.apple.com/en-us/details/100" };
+  job.assessment = { jobId: job.jobId, title: job.title, url: job.url, scoredAt: Date.now(),
+    version: globalThis.CareerPeelerRanking.EVALUATION_VERSION, profileSignature: "current", postingSignature: "posting" };
+  const archive = { latestScan: { complete: true, roles: [job] } };
+  const verified = submissionCollection(archive, "current");
+  const reviewed = [{ jobId: job.jobId, score: job.score, assessmentSignature: "current" }];
+  assert.equal(weakestReviewChanged(reviewed, verified, "current"), false);
+  assert.equal(weakestReviewChanged(reviewed, { ...verified, partial: true }, "current"), true);
+  assert.equal(weakestReviewChanged(reviewed, { ...verified, roles: [] }, "current"), true);
+  for (const update of [{ score: 90 }, { favorite: true }, { descriptionAvailable: false }]) {
+    const changed = submissionCollection({ latestScan: { complete: true, roles: [{ ...job, ...update }] } }, "current");
+    assert.equal(weakestReviewChanged(reviewed, changed, "current"), true);
+  }
+  const stale = submissionCollection(archive, "replacement");
+  assert.equal(stale.roles[0].score, null);
+  assert.equal(stale.roles[0].staleScore, true);
+  assert.equal(weakestReviewChanged(reviewed, stale, "replacement"), true);
 });
 
 test("legacy saved pages become a deduplicated partial collection with newer role data winning", () => {

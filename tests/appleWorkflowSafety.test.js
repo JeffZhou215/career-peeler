@@ -86,6 +86,79 @@ test("negative, historical, and visa-status wording is unresolved rather than ma
   }
 });
 
+test("an inverse sponsorship question requires its own answer and preserves its wording for review", async () => {
+  const sandbox = createContentHarness();
+  const label = "Can you work in the United States without sponsorship?";
+  const question = radioQuestion(label);
+  installQuestions(sandbox, [question]);
+  const unset = await sandbox.answerQuestionnaire([], { requiresSponsorship: "yes" });
+  assert.equal(unset.missingAnswerQuestion, label);
+  assert.equal(question.radios[0].clicks + question.radios[1].clicks, 0);
+  const saved = await sandbox.answerQuestionnaire([], { requiresSponsorship: "yes", applicationQuestionAnswers: { [label]: "no" } });
+  assert.ok(saved.answeredAny);
+  assert.equal(question.radios[1].checked, true);
+  assert.equal(question.radios[0].clicks, 0);
+});
+
+test("work eligibility defaults only answer simple U.S. or unqualified binary wording", async () => {
+  const userProfile = { workAuthorized: "yes", requiresSponsorship: "no", llmEnabled: true, llmApiKey: "offline-test" };
+  for (const questionText of [
+    "Describe your work authorization.", "Please specify the type of work permit you hold.", "What is your visa category?",
+    "Do you need sponsorship? If yes, list the visa type.",
+    "Are you authorized to work and willing to relocate?", "Do you require sponsorship and agree to travel?",
+    "Are you legally authorised to work in Singapore?", "Are you eligible to work in the United States or Canada?",
+    "Will you require visa sponsorship to work in Canada?", "Can you legally work in Germany?"
+  ]) {
+    let modelCalls = 0;
+    const result = await core.resolveApplicationQuestion({ questionText, options: [], fieldKind: "textarea",
+      userProfile, onLlmStart: () => { modelCalls++; } });
+    assert.equal(result.ok, false, questionText);
+    assert.match(result.error, /review/i);
+    assert.equal(modelCalls, 0);
+  }
+  for (const [questionText, value] of [
+    ["Are you currently legally authorized to work in the U.S.?", "Yes"],
+    ["Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?", "No"]
+  ]) {
+    const result = await core.resolveApplicationQuestion({ questionText, options: ["Yes", "No"], fieldKind: "select", userProfile });
+    assert.equal(result.data?.value, value, questionText);
+  }
+});
+
+test("foreign or compound binary questions need their exact answer and cannot autofill a nonbinary prompt", async () => {
+  const sandbox = createContentHarness();
+  const label = "Are you authorised to work in Canada and willing to relocate?";
+  const question = radioQuestion(label);
+  installQuestions(sandbox, [question]);
+  const profile = { workAuthorized: "yes" };
+  const unset = await sandbox.answerQuestionnaire([], profile);
+  assert.equal(unset.missingAnswerQuestion, label);
+  assert.equal(question.radios.reduce((sum, option) => sum + option.clicks, 0), 0);
+  const saved = await sandbox.answerQuestionnaire([], { ...profile, applicationQuestionAnswers: { [label]: "no" } });
+  assert.ok(saved.answeredAny);
+  assert.equal(question.radios[1].checked, true);
+  for (const prompt of ["Describe your work authorization.", "Do you require sponsorship? Please list the visa types.",
+    "Can you indicate your work authorization status?"]) {
+    const policy = core.getApplicationQuestionPolicy(prompt, [], { ...profile, applicationQuestionAnswers: { [prompt]: "yes" } });
+    assert.match(policy.error, /review/i);
+    assert.equal(policy.missingAnswerQuestion, undefined);
+  }
+});
+
+test("a work eligibility Yes cannot accept extra conditions in an offered answer", async () => {
+  const questionText = "Are you legally authorized to work?";
+  const option = "Yes, and I have permanent residence.";
+  const result = await core.resolveApplicationQuestion({ questionText, options: [option, "No"], fieldKind: "select",
+    userProfile: { workAuthorized: "yes" } });
+  assert.equal(result.ok, false);
+  const sandbox = createContentHarness();
+  const question = radioQuestion(questionText);
+  question.radios[0].labels[0].innerText = option;
+  const blocked = await sandbox.answerSavedWorkQuestion(question.container, [], { workAuthorized: "yes" });
+  assert.ok(blocked.unresolvedReason);
+  assert.equal(question.radios[0].clicks, 0);
+});
+
 test("native select uses and verifies only the saved answer, preserving conflicts", async () => {
   for (const selected of ["", "yes", "no"]) {
     const sandbox = createContentHarness();

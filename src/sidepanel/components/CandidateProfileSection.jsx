@@ -194,9 +194,6 @@ export function CandidateProfileSection({ profile, save, extractionStatus, extra
                 <button type="button" className="secondary" onClick={focusApiKeyField}>
                   Configure API Key
                 </button>
-                <button type="button" className="secondary" onClick={focusApiKeyField}>
-                  Test API Key
-                </button>
               </div>
             </>
           ) : (

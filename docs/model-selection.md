@@ -8,6 +8,8 @@ Setup uses a compact **Model** row and an iOS-style selection sheet. Open the sh
 
 The catalog includes text/image inputs and JSON output support needed by the existing Chat Completions workflow, including PDF resume extraction. GPT-5 and GPT-6 request construction omits the unsupported temperature parameter. The configured model remains explicit; an error never triggers a switch to another model.
 
+Required application essays also use the model selected in Setup. For the supported GPT-5.5 models, Rolebeam permits OpenAI’s hosted search for public company information. Other supported models draft from the résumé and posting through Chat Completions. Saved personal answers are resolved locally.
+
 ## Availability And Privacy
 
 The background worker reads `GET https://api.openai.com/v1/models`, intersects the returned identifiers with the catalog, and excludes models whose announced shutdown date has passed. Only available entries are offered for selection. Recommendations are catalog preferences within that result, not a separate list of models the key cannot access.

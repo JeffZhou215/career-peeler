@@ -15,7 +15,7 @@ async function interrupted({ submit = false, confirmed = false } = {}) {
   const tab = { id: 1, windowId: 1, status: "complete", url: selected.url };
   const original = createBackgroundHarness([tab]);
   await original.ready;
-  original.data.appleJobRanking = { version: 1, jobs: { [baseId]: { ...selected, queueStatus: "queued" } },
+  original.data.appleJobRanking = { version: 1, jobs: { [selected.jobId]: { ...selected, queueStatus: "queued" } },
     applicationFailures: {}, searches: {}, reservations: [] };
   const sessionId = await original.sandbox.claimAppleApplicationSession([selected, other], { sourceTabId: 1, sourceWindowId: 1 });
   const stepId = await original.sandbox.checkpointAppleWorkflowStep(sessionId, selected, 1);
@@ -190,17 +190,17 @@ for (const mode of ["never_submitted", "confirmed", "unknown"]) {
       if (mode === "confirmed") {
         assert.equal(recovered.state, "submitted");
         assert.equal(recovered.submissionOutcome, "confirmed");
-        assert.equal(state.jobs[baseId].queueStatus, "submitted");
+        assert.equal(state.jobs[selected.jobId].queueStatus, "submitted");
         assert.equal(h.data[key].reconciliationRequired, false);
       } else {
-        assert.notEqual(state.jobs[baseId].queueStatus, "submitted");
-        assert.notEqual(state.applicationFailures[baseId].status, "submitted");
-        assert.equal(state.applicationFailures[baseId].resolvedAt, undefined);
+        assert.notEqual(state.jobs[selected.jobId].queueStatus, "submitted");
+        assert.notEqual(state.applicationFailures[selected.jobId].status, "submitted");
+        assert.equal(state.applicationFailures[selected.jobId].resolvedAt, undefined);
         assert.equal(h.data.appleCareersAppliedJobs?.[`apple:${selected.jobId}`], undefined);
         if (mode === "never_submitted") {
           assert.equal(recovered.state, "failed");
           assert.equal(recovered.submissionOutcome, "not_attempted");
-          assert.equal(state.jobs[baseId].queueStatus, "needs_review");
+          assert.equal(state.jobs[selected.jobId].queueStatus, "needs_review");
           assert.equal(h.data[key].reconciliationRequired, false);
         } else {
           assert.equal(recovered.state, "uncertain");

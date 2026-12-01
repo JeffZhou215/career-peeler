@@ -89,7 +89,7 @@ test("live sync updates cannot be overwritten by an older asynchronous panel-ope
 test("Submissions uses one status filter with distinct Analyze and Sync actions, and has no page-selection controls", async () => {
   const html = renderToStaticMarkup(createElement(Section, { embedded: true, profile: {}, setStatusMessage() {},
     syncStatus: { state: "synced", lastSuccessAt: now }, syncNow: now }));
-  assert.match(html, /Analyze &amp; Rank All/);
+  assert.match(html, /Review weakest matches/);
   assert.match(html, /Sync Submissions/);
   for (const name of ["All", "Scored", "Unscored", "Protected"]) assert.ok(html.includes(`>${name}</button>`));
   assert.doesNotMatch(html, /Current Page|Saved Page|Saved Roles View|<select/);

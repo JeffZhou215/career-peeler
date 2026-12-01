@@ -20,6 +20,7 @@ function harness(options = {}) {
   let liveRoles = roles.map(role => ({ ...role }));
   const sandbox = {
     selectedRoles: roles.slice(0, 2).map(role => ({ ...role })), confirmationSelection: [], confirmationOpen: false,
+    statusFilter: "all", reviewHasChanged: false,
     confirmationSelectionRef: { current: null }, confirmationReviewedAtRef: { current: null },
     busyRef: { current: false }, withdrawalInFlightRef: { current: false },
     crypto: { randomUUID: () => `request-${++uuid}` },
@@ -34,7 +35,7 @@ function harness(options = {}) {
     setSelectedIds: update => { sandbox.selectedIds = typeof update === "function" ? update(sandbox.selectedIds) : update; },
     selectedIds: roles.slice(0, 2).map(role => role.jobId),
     setRoles: () => {}, rankSubmittedRoles: value => value,
-    getActiveTab: options.getActiveTab || (async () => appleTab),
+    openSubmissionsForReview: options.openSubmissionsForReview || (async () => appleTab),
     reloadArchive: async () => {},
     withdrawSubmittedRolesSequentially,
     sendMessageWithFallback: async (_tabId, message) => {
@@ -107,8 +108,8 @@ test("Review Withdrawal freezes full IDs and titles used by the dialog and subse
   assert.match(source, /<ul>\{confirmationSelection\.map/);
 });
 
-test("Confirm cannot start without the reviewed snapshot or register a batch on a non-Apple tab", async () => {
-  const h = harness({ getActiveTab: async () => ({ id: 8, url: "https://example.com" }) });
+test("Confirm cannot start without the reviewed snapshot or register a batch when Active submissions cannot be opened", async () => {
+  const h = harness({ openSubmissionsForReview: async () => { throw new Error("Open Apple Careers and sign in."); } });
   await h.sandbox.confirm();
   assert.equal(h.requests.length, 0);
   h.sandbox.review();

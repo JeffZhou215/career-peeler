@@ -2,6 +2,8 @@
 
 Baseline: `be62cb1`. This addresses original audit finding 6, cached jobs absent from the latest completed filter entering Auto Apply. No real Apple applications or withdrawals were performed.
 
+Current builds keep each location-specific posting under its full ID. Use **Scan & apply to strong matches** for the automatic path, or select roles and choose **Review selected** in the reviewed path. The extension checks available submission capacity before applying. The sections below describe the earlier scan-scope fix at its recorded baseline.
+
 ## Confirmed Root Cause
 
 `startAppleJobRanking` captures the search URL, and `runAppleJobRanking` stores each filter in `appleJobRanking.searches`. Jobs share the persistent ranking cache. Their `sourceKey` identifies a filter that previously discovered them, not the particular scan that most recently discovered them.
