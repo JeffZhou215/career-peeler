@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="How Rolebeam stores and uses resume, application and OpenAI API information.">
-  <meta name="policy-source-sha256" content="d81b29a1bf8b0d7da82983a5f3d5e608d695e4f7933923ccf88d1165232d8533">
+  <meta name="policy-source-sha256" content="3dcc6dcfde436d4e129245d729840755a17a41687b8531e661b53139ae76f0da">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Rolebeam Privacy Policy</title>
   <link rel="canonical" href="https://jeffzhou215.github.io/career-peeler/privacy.html">
@@ -38,7 +38,7 @@
   <main>
     <header><img src="./rolebeam-icon.png" alt="" width="42" height="42"><span>Rolebeam</span></header>
     <article><h1>Rolebeam Privacy Policy</h1>
-<p>Last updated: October 18, 2026</p>
+<p>Last updated November 30, 2026</p>
 <p>Rolebeam is an unofficial Chrome extension for Apple Careers. It helps you compare jobs with your resume, manage a local application queue, assist with applications you authorize, and review active submissions. It is not affiliated with Apple or OpenAI.</p>
 <p>Rolebeam has no developer-operated backend, advertising, analytics, or tracking service. The developer does not receive your resume, application profile, API key, job history, or application answers through the extension.</p>
 <h2>Information Stored On Your Device</h2>
@@ -56,8 +56,8 @@
 <ul>
 <li><strong>Key validation and model discovery:</strong> your API credential in the authorization header when checking the models endpoint. Model discovery reads model identifiers/basic availability, filters them through the packaged compatibility list, and caches results briefly in background-worker memory. It does not send your resume, profile or saved application answers, or generate a completion.</li>
 <li><strong>CandidateProfile extraction:</strong> the uploaded PDF, including its contents and filename, to extract a structured profile.</li>
-<li><strong>Job ranking and submission analysis:</strong> resume text/profile evidence (including explicit profile edits), experience settings, and relevant job descriptions, responsibilities and qualifications.</li>
-<li><strong>Unresolved required application questions:</strong> the question, observed answer choices, relevant job/page context, resume evidence and relevant saved contact/profile values. For required open-text questions, OpenAI's hosted web search may be used for public company or role context.</li>
+<li><strong>Job ranking and submission analysis:</strong> resume text/profile evidence (from the current PDF or its extracted profile), experience settings, and relevant job descriptions, responsibilities and qualifications.</li>
+<li><strong>Unresolved required application questions:</strong> the question, observed answer choices, relevant job/page context, resume evidence and relevant saved contact/profile values. In version 0.2.10, question requests use the model you selected in Setup. With a supported GPT-5.5 model, an open-text question can use OpenAI's hosted web search for public company or role context. Other selected models answer from the supplied job and résumé evidence. Earlier builds could use a preset model and hosted web search for open-text questions.</li>
 </ul>
 <p>Separately saved personal application answers, including gender, race/ethnicity, veteran/disability, work eligibility, age, prior Apple employment, availability and exact-question answers, are resolved locally. They are not included in AI question requests to infer personal answers. Optional questions are skipped. Information you put inside the PDF, resume text or other resume/profile evidence can still be included in extraction or matching requests; avoid including unnecessary sensitive information.</p>
 <p>OpenAI processes requests under its own terms and privacy/data policies. The extension does not control OpenAI's retention or account settings and does not promise immediate deletion of information already sent to OpenAI.</p>
@@ -65,7 +65,7 @@
 <p>The extension reads supported Apple Careers pages, including search results, job descriptions, application forms and your Active Submissions list. It uses your existing browser session; it does not request or store your Apple password. Chrome and Apple manage authentication cookies.</p>
 <p>Applications you explicitly authorize may fill required form answers, click Continue and perform final Submit actions. The PDF in Setup is used for matching; applications use the resume already saved in your Apple Careers account. Review that saved resume and your application answers before permitting submissions. Missing, conflicting, expired or unsupported personal answers stop for manual review. The extension does not infer criminal history or a negative previous-employment answer from an incomplete resume, or choose an unsaved start date.</p>
 <p>Withdrawals require selecting roles and explicitly confirming the intended batch. They cannot be undone on Apple Careers. The extension checks exact job IDs and protects starred or otherwise protected roles. Unresolved outcomes are retained for reconciliation; they are not automatically retried.</p>
-<p>When you visit an existing Active Submissions tab, automatic synchronization reads that current page without opening another tab, paging through it, or running AI analysis. If a complete inventory cannot be established from that page, synchronization can be deferred and cached/unknown status remains visible. Explicit Sync, authorized application capacity checks, and withdrawal reconciliation may use temporary Apple tabs in the same Chrome window to verify the complete inventory. These tabs are closed afterward where possible. Explicit Analyze &amp; Rank All is separate and may navigate submission pages and send matching requests to OpenAI.</p>
+<p>When you visit an existing Active Submissions tab, automatic synchronization reads that current page without opening another tab, paging through it, or running AI analysis. If a complete inventory cannot be established from that page, synchronization can be deferred and cached/unknown status remains visible. Explicit Sync, authorized application capacity checks, and withdrawal reconciliation may use temporary Apple tabs in the same Chrome window to verify the complete inventory. These tabs are closed afterward where possible. Review weakest matches is separate and may navigate submission pages and send matching requests to OpenAI.</p>
 <p>Information entered or submitted to Apple is governed by Apple's policies. Removing local extension data does not withdraw applications or delete data already held by Apple.</p>
 <h2>Permissions And Host Access</h2>
 <ul>

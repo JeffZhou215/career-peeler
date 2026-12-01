@@ -1,6 +1,6 @@
 # Rolebeam Privacy Policy
 
-Last updated: October 18, 2026
+Last updated November 30, 2026
 
 Rolebeam is an unofficial Chrome extension for Apple Careers. It helps you compare jobs with your resume, manage a local application queue, assist with applications you authorize, and review active submissions. It is not affiliated with Apple or OpenAI.
 
@@ -26,8 +26,8 @@ Depending on the feature you enable or request, the extension sends:
 
 - **Key validation and model discovery:** your API credential in the authorization header when checking the models endpoint. Model discovery reads model identifiers/basic availability, filters them through the packaged compatibility list, and caches results briefly in background-worker memory. It does not send your resume, profile or saved application answers, or generate a completion.
 - **CandidateProfile extraction:** the uploaded PDF, including its contents and filename, to extract a structured profile.
-- **Job ranking and submission analysis:** resume text/profile evidence (including explicit profile edits), experience settings, and relevant job descriptions, responsibilities and qualifications.
-- **Unresolved required application questions:** the question, observed answer choices, relevant job/page context, resume evidence and relevant saved contact/profile values. For required open-text questions, OpenAI's hosted web search may be used for public company or role context.
+- **Job ranking and submission analysis:** resume text/profile evidence (from the current PDF or its extracted profile), experience settings, and relevant job descriptions, responsibilities and qualifications.
+- **Unresolved required application questions:** the question, observed answer choices, relevant job/page context, resume evidence and relevant saved contact/profile values. In version 0.2.10, question requests use the model you selected in Setup. With a supported GPT-5.5 model, an open-text question can use OpenAI's hosted web search for public company or role context. Other selected models answer from the supplied job and résumé evidence. Earlier builds could use a preset model and hosted web search for open-text questions.
 
 Separately saved personal application answers, including gender, race/ethnicity, veteran/disability, work eligibility, age, prior Apple employment, availability and exact-question answers, are resolved locally. They are not included in AI question requests to infer personal answers. Optional questions are skipped. Information you put inside the PDF, resume text or other resume/profile evidence can still be included in extraction or matching requests; avoid including unnecessary sensitive information.
 
@@ -41,7 +41,7 @@ Applications you explicitly authorize may fill required form answers, click Cont
 
 Withdrawals require selecting roles and explicitly confirming the intended batch. They cannot be undone on Apple Careers. The extension checks exact job IDs and protects starred or otherwise protected roles. Unresolved outcomes are retained for reconciliation; they are not automatically retried.
 
-When you visit an existing Active Submissions tab, automatic synchronization reads that current page without opening another tab, paging through it, or running AI analysis. If a complete inventory cannot be established from that page, synchronization can be deferred and cached/unknown status remains visible. Explicit Sync, authorized application capacity checks, and withdrawal reconciliation may use temporary Apple tabs in the same Chrome window to verify the complete inventory. These tabs are closed afterward where possible. Explicit Analyze & Rank All is separate and may navigate submission pages and send matching requests to OpenAI.
+When you visit an existing Active Submissions tab, automatic synchronization reads that current page without opening another tab, paging through it, or running AI analysis. If a complete inventory cannot be established from that page, synchronization can be deferred and cached/unknown status remains visible. Explicit Sync, authorized application capacity checks, and withdrawal reconciliation may use temporary Apple tabs in the same Chrome window to verify the complete inventory. These tabs are closed afterward where possible. Review weakest matches is separate and may navigate submission pages and send matching requests to OpenAI.
 
 Information entered or submitted to Apple is governed by Apple's policies. Removing local extension data does not withdraw applications or delete data already held by Apple.
 
