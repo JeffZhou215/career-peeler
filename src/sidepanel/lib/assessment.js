@@ -1,3 +1,4 @@
+import "../../../lib/appleApplicationSafety.js";
 import "../../../lib/jobRanking.js";
 import { fingerprintText, resolveResumeProfileText } from "./profile";
 

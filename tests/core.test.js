@@ -149,6 +149,40 @@ test("cached upper bounds and alternative experience paths cannot veto a reviewe
   assert.equal(getYoeHardSkip({ requiredYears: 8, matches: [{ type: "preferred", years: [2], sentence: "2 years of SQL preferred" }] }, profile).requiredYears, 8);
 });
 
+test("cached optional experience cannot veto a role and the model receives the corrected requirements", () => {
+  const profile = normalizeUserProfile({ userYearsOfExperience: 3.5 });
+  const job = {
+    requiredYears: 8,
+    matches: [{ type: "required", years: [8], sentence: "8 years of software experience would be a plus." }]
+  };
+  assert.equal(getYoeHardSkip(job, profile), null);
+  assert.equal(core.decisionFromLlmResult({ decision: "Review", yoe_assessment: "too_high" }, job), "Review");
+  const promptJob = JSON.parse(buildLlmPrompt(job, profile)[1].content).job;
+  assert.equal(promptJob.required_years, null);
+  assert.deepEqual(promptJob.detected_experience_requirements.map(match => [match.type, match.years]), [["preferred", [8]]]);
+
+  const mixed = {
+    requiredYears: 8,
+    matches: [{ type: "required", years: [5, 8], sentence: "5 years of software experience required; 8 years of engineering experience preferred." }]
+  };
+  assert.equal(getYoeHardSkip(mixed, profile).requiredYears, 5);
+  const response = { decision: "Review", yoe_assessment: "too_high" };
+  assert.equal(core.decisionFromLlmResult(response, mixed, profile), "Likely skip");
+  assert.equal(core.decisionFromLlmResult(response, mixed, { userYearsOfExperience: 5 }), "Review");
+  assert.equal(core.decisionFromLlmResult({ ...response, decision: "Likely skip" }, mixed, { userYearsOfExperience: 5 }), "Likely skip");
+});
+
+test("older scans that marked a mixed required/preferred sentence preferred still enforce the explicit minimum", () => {
+  const cached = { matches: [{ type: "preferred", years: [5, 8],
+    sentence: "5 years of engineering experience required, 8 years of engineering experience preferred" }] };
+  assert.equal(core.getMatchExperienceFloor(cached.matches[0]), 5);
+  assert.equal(getYoeHardSkip(cached, { userYearsOfExperience: 3.5 }).requiredYears, 5);
+  assert.equal(getYoeHardSkip(cached, { userYearsOfExperience: 5 }), null);
+  const preferredOnly = { matches: [{ type: "preferred", years: [5],
+    sentence: "At least 5 years of engineering experience." }] };
+  assert.equal(getYoeHardSkip(preferredOnly, { userYearsOfExperience: 3.5 }), null);
+});
+
 test("normalizeUserProfile defaults, trims, and enum-whitelists the generic autofill fields", () => {
   const defaults = normalizeUserProfile({});
   assert.equal(defaults.firstName, "");

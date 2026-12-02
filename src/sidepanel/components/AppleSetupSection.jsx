@@ -90,7 +90,7 @@ export function AppleSetupSection({ profile, save }) {
       <p>Responsibilities 40% · Minimum Qualifications 35% · Experience Level 15% · Domain 10%</p>
       <p>Strong Matches Require 80% Overall, Verified Substantive Minimum Qualifications, Strong Responsibility And Level Scores, And High Confidence.</p>
       <p>Routine Coding-Assistant Usage Does Not Affect Scores Or Block Applications. Building Agent Systems Still Requires Technical Evidence.</p>
-      <p>Preferred Qualifications Are Bonuses. Scored Jobs With Concerns Can Be Selected For Reviewed Applications.</p>
+      <p>Qualifications marked “preferred” or “a plus” are optional, even under Minimum Qualifications. You can select scored jobs with match concerns for manual review.</p>
     </div></details>
   </section>;
 }

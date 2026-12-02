@@ -1,3 +1,4 @@
+import "../../../lib/appleApplicationSafety.js";
 import "../../../lib/jobRanking.js";
 
 export function isProtectedSubmission(role) {

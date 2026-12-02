@@ -81,6 +81,25 @@ test("a failed rescore, missing posting, or response for a different location ca
   assert.equal(missing.roles[0].score, null);
 });
 
+test("a submission gets a current score when only its required qualification is assessed", async () => {
+  const h = await harness();
+  const posting = { ...details, minimumQualificationItems: [...details.minimumQualificationItems,
+    "Redis experience is a plus."] };
+  h.descriptions.set(role.jobId, posting);
+  const previous = { jobId: role.jobId, title: role.title, url: role.url, score: 50,
+    descriptionAvailable: true, assessment: { jobId: role.jobId, title: role.title, url: role.url,
+      version: 4, profileSignature: h.sandbox.appleRankingProfileSignature(profile),
+      postingSignature: core.fingerprintText(JSON.stringify(ranking.postingInput(posting))), scoredAt: Date.now() } };
+  h.data.appleSubmittedRoleScoresCache = { [role.jobId]: previous };
+  assert.equal(ranking.isCurrentSubmissionScore(previous, previous.assessment.profileSignature), false);
+  const result = await h.score();
+  assert.equal(result.scoresFetched, 1);
+  assert.equal(result.scoresReused, 0);
+  assert.equal(result.roles[0].score, 95);
+  assert.equal(result.roles[0].assessment.version, ranking.EVALUATION_VERSION);
+  assert.equal((await h.score()).scoresReused, 1);
+});
+
 test("an exact, current Jobs score carries over to Submissions without another model request", async () => {
   const h = await harness();
   const assessed = ranking.evaluateRankingResult(fit, details, resume);

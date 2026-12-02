@@ -1,10 +1,12 @@
 # Private Chrome Release Preparation
 
-Prepared November 30, 2026 for **Rolebeam 0.2.10**, an update to the existing private Apple Careers extension.
+Prepared December 2, 2026 for **Rolebeam 0.2.11**, an update to the existing private Apple Careers extension.
+
+This update corrects how Rolebeam reads mixed qualifications. For example, “B.S. required, M.S. preferred” keeps the bachelor’s degree as the minimum. A missing preferred skill no longer blocks an otherwise qualified role. A new scan or submission review uses the updated rules when it scores the role again.
 
 ## Prepared Material
 
-- Installable ZIP: `release/rolebeam-0.2.10-private-beta.zip` (contents of the validated `dist/`, with `manifest.json` at ZIP root).
+- Installable ZIP: `release/rolebeam-0.2.11-private-beta.zip` (contents of the validated `dist/`, with `manifest.json` at ZIP root).
 - Publisher/listing worksheet: `store-assets/PRIVATE_LISTING.md`.
 - Hosted privacy policy: https://jeffzhou215.github.io/career-peeler/privacy.html. Source: `PRIVACY.md`. Hosting and update instructions: [GitHub Pages](GITHUB_PAGES.md).
 - Approved Rolebeam Letterform icon, promotional images and sanitized source-rendered UI screenshots: `store-assets/`.
@@ -22,10 +24,10 @@ npm run release:private
 
 This runs the full offline automated suite, runtime syntax checks and production build, then packages the validated `dist/` using `scripts/package-private-release.mjs`. It writes:
 
-- `release/rolebeam-0.2.10-private-beta.zip`
-- `release/rolebeam-0.2.10-private-beta.zip.sha256`
-- `release/rolebeam-0.2.10-private-beta.json` (file hashes, source commit, working-tree state and prepared/not-published status)
-- `release/rolebeam-0.2.10-store-materials/` (listing, privacy policy, checklist and matching store images; not part of the extension ZIP)
+- `release/rolebeam-0.2.11-private-beta.zip`
+- `release/rolebeam-0.2.11-private-beta.zip.sha256`
+- `release/rolebeam-0.2.11-private-beta.json` (file hashes, source commit, working-tree state and prepared/not-published status)
+- `release/rolebeam-0.2.11-store-materials/` (listing, privacy policy, checklist and matching store images; not part of the extension ZIP)
 
 The runtime allowlist excludes repository/developer material. Review the JSON and checksum; a dirty source flag means the package includes changes beyond the recorded base commit, so retain that exact reviewable source state. Running this command does not upload, invite testers or publish.
 
@@ -36,7 +38,7 @@ Rolebeam replaces the Career Peeler display name and assets. The Letterform mark
 ## Before Upload
 
 - [ ] Full test suite, runtime syntax checks and production build pass on the exact package source.
-- [ ] Inspect ZIP entry list and manifest: Rolebeam name and Letterform icon, version 0.2.10, Apple/OpenAI hosts only, current withdrawal recovery module included, no retired platform/CLI runtime files.
+- [ ] Inspect ZIP entry list and manifest: Rolebeam name and Letterform icon, version 0.2.11, Apple/OpenAI hosts only, current withdrawal recovery module included, no retired platform/CLI runtime files.
 - [ ] Verify the package digest and retain the source commit reference.
 - [ ] Load the ZIP's extracted files in a **new separate Chrome profile**. Do not copy a developer Chrome profile or IndexedDB data.
 - [ ] Confirm fresh install opens Jobs/Submissions/Setup, has no PDF/key/history and leaves application consent disabled.
@@ -69,7 +71,7 @@ Before inviting testers, verify a clean profile has no assumed personal answers.
 ## Updating The Existing Private Item
 
 1. Open the existing **Rolebeam** item in the Chrome Web Store Developer Dashboard.
-2. Under **Package**, choose **Upload new package** and select `release/rolebeam-0.2.10-private-beta.zip`.
+2. Under **Package**, choose **Upload new package** and select `release/rolebeam-0.2.11-private-beta.zip`.
 3. Check **Store listing** and **Privacy practices** against the updated worksheet and bundled policy. Verify the public privacy policy is current.
 4. Check **Distribution** for **Private** visibility and the existing trusted tester audience.
 5. When ready, choose **Submit for review**. In the confirmation dialog, select deferred publishing if you want to release manually after approval.

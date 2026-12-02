@@ -1,19 +1,19 @@
 # Chrome Web Store Private Release Worksheet
 
-Prepared November 30, 2026 for **Rolebeam 0.2.10**, an update to the existing private Apple Careers extension. The publisher can use this worksheet to review the listing and submit the update for tester distribution.
+Prepared December 2, 2026 for **Rolebeam 0.2.11**, an update to the existing private Apple Careers extension. The publisher can use this worksheet to review the listing and submit the update for tester distribution.
 
 ## Release Target
 
 | Field | Prepared Value |
 | --- | --- |
 | Name | Rolebeam |
-| Version | 0.2.10 |
+| Version | 0.2.11 |
 | Visibility | Private — Trusted Testers |
 | Audience | Explicitly invited Google accounts / publisher-owned tester group |
 | Category | Productivity |
 | Language | English (United States) |
 | Runtime | Chrome Manifest V3 side-panel extension; Apple Careers only |
-| Package | `release/rolebeam-0.2.10-private-beta.zip` |
+| Package | `release/rolebeam-0.2.11-private-beta.zip` |
 | Support | https://github.com/JeffZhou215/career-peeler/issues |
 | Hosted Privacy Policy | https://jeffzhou215.github.io/career-peeler/privacy.html |
 
@@ -38,7 +38,7 @@ Never enter tester emails, API keys, real resumes or Apple credentials in this t
 - Setup's PDF supports matching; Apple applications use the resume saved in the tester's Apple account.
 - Apple live DOM behavior, Chrome debugger/native click ordering and eventual server updates are not fully established by the offline tests. No real submissions or withdrawals are required for reviewer testing.
 - The OpenAI key and PDF are retained locally without additional application-level encryption. Disclose that accurately.
-- Earlier Career Peeler ZIPs and screenshots are superseded by this rebrand. Upload only the freshly validated Rolebeam 0.2.10 package/assets.
+- Earlier Career Peeler ZIPs and screenshots are superseded by this rebrand. Upload only the freshly validated Rolebeam 0.2.11 package/assets.
 
 ## Listing Copy
 
@@ -57,6 +57,7 @@ Jobs
 • Upload a PDF resume. Rolebeam reads its text locally. For an image-only PDF, your selected model can extract a profile.
 • Choose a full-size compatible model from a searchable picker using your own API key.
 • Scan all pages of your filtered Apple Careers search and rank jobs against your resume.
+• Qualifications marked “preferred” or “a plus” count as optional, even when Apple lists them under Minimum Qualifications.
 • Reuse saved descriptions and scores, with clear partial-scan and recovery status.
 • Select ranked jobs for batch review or review the top matches. Confirm the exact roles before applying.
 • Optionally authorize automatic applications for one scan. After the filtered search finishes, Rolebeam applies to strong matches from that scan, choosing one eligible posting per role.
@@ -165,7 +166,7 @@ See `store-assets/source/README.md` for capture provenance and reproducibility. 
 
 1. Finish the release checklist in `docs/releases/PRIVATE_RELEASE.md`.
 2. Provide the required publisher/privacy/tester inputs.
-3. Open the existing Rolebeam item and choose **Package → Upload new package**. Select `rolebeam-0.2.10-private-beta.zip`.
+3. Open the existing Rolebeam item and choose **Package → Upload new package**. Select `rolebeam-0.2.11-private-beta.zip`.
 4. Verify the existing **Private** visibility and intended tester audience under **Distribution**. Review the listing and privacy declarations.
 5. When ready, choose **Submit for review**. Select deferred publishing in the confirmation dialog if you want to manually release the approved update.
 

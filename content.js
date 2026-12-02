@@ -404,20 +404,6 @@ function parseYears(sentence) {
   return CareerPeelerApplicationSafety.experienceYearFloors(sentence);
 }
 
-function classifyMatchType(sentence) {
-  const lower = sentence.toLowerCase();
-
-  if (/\b(preferred|preferably|nice to have|plus)\b/.test(lower)) {
-    return "preferred";
-  }
-
-  if (/\b(minimum|required|requires|must have|at least|need)\b/.test(lower)) {
-    return "required";
-  }
-
-  return "mentioned";
-}
-
 function classifyRequirementSection(line) {
   const lower = line.toLowerCase();
 
@@ -437,9 +423,16 @@ function splitRequirementSections(text) {
   const sectionPattern = createSectionHeadingPattern();
   let currentType = null;
   let currentStart = 0;
-  let match = sectionPattern.exec(text);
-
-  while (match) {
+  for (const match of text.matchAll(sectionPattern)) {
+    // These short phrases can also qualify a single bullet. Only a heading can
+    // change the section type for the lines that follow.
+    if (/^(?:nice to have|(?:preferred|required) experience|requirements?|description|responsibilities)$/i.test(match[0])) {
+      const lineStart = text.lastIndexOf("\n", match.index - 1) + 1;
+      const after = text.slice(match.index + match[0].length);
+      const startsLine = !text.slice(lineStart, match.index).trim();
+      if (!startsLine && !/^[ \t]*:/.test(after)) continue;
+      if (/^(?:nice to have|(?:preferred|required) experience)$/i.test(match[0]) && !/^[ \t]*(?::|\r?\n|$)/.test(after)) continue;
+    }
     if (match.index > currentStart) {
       sections.push({
         type: currentType,
@@ -449,7 +442,6 @@ function splitRequirementSections(text) {
 
     currentType = classifyRequirementSection(match[0]);
     currentStart = match.index + match[0].length;
-    match = sectionPattern.exec(text);
   }
 
   sections.push({
@@ -466,49 +458,26 @@ function getMaxYears(matches, predicate = () => true) {
   return years.length ? Math.max(...years) : null;
 }
 
-function getEffectiveMatchType(sentence, sectionType) {
-  const sentenceType = classifyMatchType(sentence);
-
-  return sentenceType === "mentioned" && sectionType ? sectionType : sentenceType;
-}
-
 function extractExperienceMatches(text) {
   const matches = [];
-  let sectionType = null;
-
-  const lines = normalizeText(text).split("\n").map(line => line.trim()).filter(Boolean);
-  for (const [index, line] of lines.entries()) {
-    // A qualification may continue onto the next line as an alternative degree or experience path.
-    if (/^or\b/i.test(lines[index + 1] || "") || /\bor\s*[,;:]?$/i.test(lines[index - 1] || "")) continue;
-    const trimmedLine = line.trim();
-
-    if (!trimmedLine) {
-      continue;
+  function recordYears(text, sectionType) {
+    for (const sentence of splitSentences(text)) {
+      if (!sentenceMentionsRequirement(sentence)) continue;
+      const years = parseYears(sentence);
+      if (!years.length) continue;
+      const type = sectionType || (/\b(minimum|required|requires|must have|at least|need)\b/i.test(sentence) ? "required" : "mentioned");
+      matches.push({ sentence, years, type });
     }
+  }
 
-    const lineSectionType = classifyRequirementSection(trimmedLine);
-    sectionType = lineSectionType || sectionType;
-
-    for (const section of splitRequirementSections(trimmedLine)) {
-      const effectiveSectionType = section.type || sectionType;
-
-      for (const sentence of splitSentences(section.text)) {
-        if (!sentenceMentionsRequirement(sentence)) {
-          continue;
-        }
-
-        const years = parseYears(sentence);
-
-        if (years.length === 0) {
-          continue;
-        }
-
-        matches.push({
-          sentence,
-          years,
-          type: getEffectiveMatchType(sentence, effectiveSectionType)
-        });
-      }
+  for (const section of splitRequirementSections(normalizeText(text))) {
+    const lines = section.text.split("\n").map(line => line.trim()).filter(Boolean);
+    for (const [index, line] of lines.entries()) {
+      // An alternative degree or experience path can continue on the next line.
+      if (/^or\b/i.test(lines[index + 1] || "") || /\bor\s*[,;:]?$/i.test(lines[index - 1] || "")) continue;
+      const { requiredText, preferredText } = CareerPeelerApplicationSafety.splitQualificationByPreference(line);
+      recordYears(requiredText, section.type);
+      recordYears(preferredText, "preferred");
     }
   }
 
@@ -647,19 +616,16 @@ function normalizeNoMatchKeywords(value) {
 function excludePreferredSectionText(text) {
   return splitRequirementSections(text)
     .filter((section) => section.type !== "preferred")
-    .map((section) => section.text)
+    .map((section) => CareerPeelerApplicationSafety.splitQualificationByPreference(section.text).requiredText)
     .join("\n");
 }
 
 function analyzeLocalMatch(text, noMatchKeywords = [], resumeProfileText = "") {
   const resumeMatch = analyzeResumeMatch(text, resumeProfileText);
-  const domainMismatches = scoreDomainMismatches(text, resumeProfileText, DOMAIN_MISMATCH_RULES);
-  const senioritySignals = scoreRules(text, SENIORITY_RULES);
-  // A no-match keyword mentioned only under "Preferred Qualifications" is a nice-to-have, not a
-  // reason to hard-skip -- only count it if it also appears somewhere outside that section
-  // (Minimum Qualifications, Responsibilities, or unstructured postings with no section headers).
-  const noMatchScanText = excludePreferredSectionText(text);
-  const noMatchKeywordHits = noMatchKeywords.filter((term) => term && textIncludesTerm(noMatchScanText, term));
+  const requiredScope = excludePreferredSectionText(text);
+  const domainMismatches = scoreDomainMismatches(requiredScope, resumeProfileText, DOMAIN_MISMATCH_RULES);
+  const senioritySignals = scoreRules(requiredScope, SENIORITY_RULES);
+  const noMatchKeywordHits = noMatchKeywords.filter((term) => term && textIncludesTerm(requiredScope, term));
   const mismatchPenalty = domainMismatches.reduce((total, rule) => total + rule.penalty, 0);
   const seniorityPenalty = senioritySignals.reduce((total, rule) => total + rule.penalty, 0);
   const score = resumeMatch.score - mismatchPenalty - seniorityPenalty;
@@ -1060,7 +1026,9 @@ function extractAppleSubmittedRoleDetails() {
       .map((item) => normalizeText(item.innerText || item.textContent || "")).filter(Boolean),
     preferredQualifications,
     jobText: jobText.slice(0, 12000),
-    requiredExperience: extractExperienceMatches(jobText)
+    requiredExperience: extractExperienceMatches([
+      description, "Minimum Qualifications", minimumQualifications, "Preferred Qualifications", preferredQualifications
+    ].join("\n"))
       .filter((match) => match.type === "required")
       .flatMap((match) => (match.years || []).map((years) => ({ years, type: match.type, sentence: match.sentence }))),
     ready

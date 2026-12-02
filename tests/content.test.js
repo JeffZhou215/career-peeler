@@ -199,6 +199,28 @@ test("matches exact technical terms without substring false positives", () => {
   assert.equal(textIncludesTerm("This role uses TypeScript", "Java"), false);
 });
 
+test("local scanning keeps the mandatory floor and ignores inline optional experience and exclusions", () => {
+  const result = classify("Backend Engineer", [
+    "Minimum Qualifications",
+    "3 years of software experience required; 8 years of engineering experience preferred.",
+    "Knowledge of Kubernetes deployment requirements is a plus.",
+    "9 years of software experience desirable."
+  ].join("\n"), 3.5, ["Kubernetes"]);
+  assert.notEqual(result.decision, "Likely skip");
+  assert.deepEqual(result.matchScore.noMatchKeywordHits, []);
+  assert.deepEqual(Array.from(result.matches, match => [match.type, ...match.years]), [
+    ["required", 3], ["preferred", 8], ["preferred", 9]
+  ]);
+
+  const mandatory = classify("Backend Engineer", [
+    "Minimum Qualifications",
+    "8 years of software experience is nice to have.",
+    "Bachelor's degree plus 5 years of engineering experience."
+  ].join("\n"), 3.5);
+  assert.equal(mandatory.decision, "Likely skip");
+  assert.equal(mandatory.requiredYears, 5);
+});
+
 test("cleans Apple Careers title suffixes", () => {
   assert.equal(
     cleanTitle("Software QA Engineer, Creativity Apps - Jobs - Careers at Apple"),
@@ -230,6 +252,24 @@ test("Apple posting details remain usable when qualification sections are absent
   } finally {
     sandbox.window.location.href = originalHref;
     sandbox.document.title = originalTitle;
+    sandbox.document.querySelector = originalQuerySelector;
+  }
+});
+
+test("Apple posting extraction keeps qualification line boundaries without HTML list items", () => {
+  const originalQuerySelector = sandbox.document.querySelector;
+  const minimumText = "3 years of software experience.\nExperience with NoSQL is a plus.";
+  try {
+    const elements = {
+      "#jobdetails-minimumqualifications": { innerText: minimumText, querySelectorAll: () => [] },
+      "#jobdetails-preferredqualifications": { innerText: "At least 8 years of engineering experience." }
+    };
+    sandbox.document.querySelector = selector => elements[selector] || null;
+    const details = extractAppleSubmittedRoleDetails();
+    assert.equal(details.minimumQualifications, minimumText);
+    assert.deepEqual(Array.from(details.minimumQualificationItems), []);
+    assert.deepEqual(Array.from(details.requiredExperience, match => match.years), [3]);
+  } finally {
     sandbox.document.querySelector = originalQuerySelector;
   }
 });
